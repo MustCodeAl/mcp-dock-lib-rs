@@ -1,6 +1,6 @@
 [package]
 name = "mcp-dock"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
@@ -17,6 +17,8 @@ toml_edit = "0.25"
 tracing = "0.1"
 which = "8.0"
 
+crossterm = { version = "0.29", optional = true }
+ratatui = { version = "0.30", optional = true }
 rmcp = { version = "3.14", default-features = false, features = ["server", "macros"], optional = true }
 rmcp-router = { version = "0.13", default-features = false, optional = true }
 rust-mcp-sdk = { version = "2.2", default-features = false, features = ["server"], optional = true }
@@ -30,6 +32,7 @@ rmcp = ["dep:rmcp", "dep:schemars"]
 rmcp-client = ["rmcp", "rmcp/client", "rmcp/transport-child-process", "dep:tokio"]
 rmcp-router = ["rmcp", "dep:rmcp-router"]
 rust-mcp-sdk = ["dep:rust-mcp-sdk"]
+tui = ["dep:ratatui", "dep:crossterm"]
 usage-rmcp = ["rmcp", "dep:usage_lib", "dep:tokio"]
 
 [dev-dependencies]

@@ -90,6 +90,34 @@ impl Dock {
         self
     }
 
+    /// Adds one argument to the existing argument list.
+    #[must_use]
+    pub fn arg(mut self, arg: impl Into<String>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    /// Adds multiple environment variables passed to the server process.
+    #[must_use]
+    pub fn envs<I, K, V>(mut self, vars: I) -> Self
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        for (k, v) in vars {
+            self.env_vars.insert(k.into(), v.into());
+        }
+        self
+    }
+
+    /// Removes a previously configured environment variable from this builder.
+    #[must_use]
+    pub fn unset_env(mut self, key: &str) -> Self {
+        self.env_vars.remove(key);
+        self
+    }
+
     /// Adds one environment variable passed to the server process.
     #[must_use]
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {

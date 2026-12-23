@@ -92,6 +92,8 @@ pub enum Client {
     Grok,
     /// Hermes coding agent configuration target.
     Hermes,
+    /// Jan desktop AI app (`data/mcp_config.json`).
+    Jan,
     /// JetBrains IDEs and Junie AI Assistant (`~/.junie/mcp/mcp.json`).
     Jetbrains,
     /// Kilo CLI.
@@ -100,6 +102,8 @@ pub enum Client {
     Kimi,
     /// Kiro IDE configuration target.
     Kiro,
+    /// LM Studio desktop app (`~/.lmstudio/mcp.json`).
+    LmStudio,
     /// Neovim MCPHub plugin (`~/.config/mcphub/servers.json`).
     McphubNvim,
     /// Oh My Pi (OMP).
@@ -153,7 +157,7 @@ pub enum Kind {
 
 impl Client {
     /// Every client, in the order `clients` lists them.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 35] = [
         Self::Amp,
         Self::Antigravity,
         Self::AugmentCode,
@@ -167,10 +171,12 @@ impl Client {
         Self::GeminiCli,
         Self::Grok,
         Self::Hermes,
+        Self::Jan,
         Self::Jetbrains,
         Self::Kilo,
         Self::Kimi,
         Self::Kiro,
+        Self::LmStudio,
         Self::McphubNvim,
         Self::Omp,
         Self::Opencode,
@@ -205,10 +211,12 @@ impl Client {
             Self::GeminiCli => "gemini",
             Self::Grok => "grok",
             Self::Hermes => "hermes",
+            Self::Jan => "jan",
             Self::Jetbrains => "jetbrains",
             Self::Kilo => "kilo",
             Self::Kimi => "kimi",
             Self::Kiro => "kiro",
+            Self::LmStudio => "lm-studio",
             Self::McphubNvim => "mcphub-nvim",
             Self::Omp => "omp",
             Self::Opencode => "opencode",
@@ -244,7 +252,9 @@ impl Client {
             Self::AugmentCode | Self::Cline | Self::Kilo | Self::RooCode => {
                 ClientCategory::Extension
             }
-            Self::ClaudeDesktop | Self::Raycast | Self::Warp => ClientCategory::App,
+            Self::ClaudeDesktop | Self::Jan | Self::LmStudio | Self::Raycast | Self::Warp => {
+                ClientCategory::App
+            }
             Self::Amp
             | Self::ClaudeCode
             | Self::Codex
@@ -281,10 +291,12 @@ impl Client {
             Self::GeminiCli => "Gemini CLI",
             Self::Grok => "Grok Build",
             Self::Hermes => "Hermes",
+            Self::Jan => "Jan",
             Self::Jetbrains => "JetBrains (Junie / AI Assistant)",
             Self::Kilo => "Kilo CLI",
             Self::Kimi => "Kimi CLI",
             Self::Kiro => "Kiro",
+            Self::LmStudio => "LM Studio",
             Self::McphubNvim => "MCPHub (Neovim)",
             Self::Omp => "Oh My Pi (OMP)",
             Self::Opencode => "opencode",
@@ -347,11 +359,13 @@ impl Client {
             Self::Grok => {
                 "https://docs.x.ai/build/features/mcp-servers and https://docs.x.ai/build/settings"
             }
+            Self::Jan => "https://jan.ai/docs/mcp",
             Self::Jetbrains => "https://www.jetbrains.com/help/junie/mcp.html",
             Self::Hermes => "https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp/",
             Self::Kilo => "https://kilo.ai/docs/automate/mcp/using-in-kilo-code",
             Self::Kimi => "https://www.kimi.com/coding/docs/en/kimi-cli.html",
             Self::McphubNvim => "https://ravitemer.github.io/mcphub.nvim/",
+            Self::LmStudio => "https://lmstudio.ai/docs/app/mcp",
             Self::Kiro => "https://kiro.dev/docs/mcp/",
             Self::Omp => "https://github.com/can1357/oh-my-pi",
             Self::Opencode => {
@@ -648,7 +662,13 @@ impl Client {
                 Os::Windows => env.config_dir.join("amp").join("settings.json"),
                 Os::Mac | Os::Linux => env.home.join(".config").join("amp").join("settings.json"),
             },
+            Self::Jan => env
+                .data_dir
+                .join("Jan")
+                .join("data")
+                .join("mcp_config.json"),
             Self::Jetbrains => env.home.join(".junie").join("mcp").join("mcp.json"),
+            Self::LmStudio => env.home.join(".lmstudio").join("mcp.json"),
             Self::McphubNvim => match env.os {
                 Os::Windows => env.config_dir.join("mcphub").join("servers.json"),
                 Os::Mac | Os::Linux => env.home.join(".config").join("mcphub").join("servers.json"),
@@ -1316,6 +1336,8 @@ mod tests {
         assert_eq!(Client::Zed.category(), ClientCategory::Editor);
         assert_eq!(Client::Amp.category(), ClientCategory::Cli);
         assert_eq!(Client::Raycast.category(), ClientCategory::App);
+        assert_eq!(Client::Jan.category(), ClientCategory::App);
+        assert_eq!(Client::LmStudio.category(), ClientCategory::App);
         assert_eq!(Client::Cline.category(), ClientCategory::Extension);
         assert_eq!(key_segments("amp.mcpServers"), vec!["amp.mcpServers"]);
         assert_eq!(key_segments("mcp.servers"), vec!["mcp", "servers"]);
@@ -1337,6 +1359,10 @@ mod tests {
         assert_eq!(
             Client::Amp.user_path(&mac),
             Some(PathBuf::from("/r/home/.config/amp/settings.json"))
+        );
+        assert_eq!(
+            Client::LmStudio.user_path(&mac),
+            Some(PathBuf::from("/r/home/.lmstudio/mcp.json"))
         );
     }
 }

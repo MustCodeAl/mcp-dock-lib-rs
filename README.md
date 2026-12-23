@@ -1,6 +1,6 @@
 # mcp-dock
 
-Dock, inspect, preview, and probe stdio MCP servers across 33 AI clients (IDEs, JetBrains, Neovim, editors, extensions, CLIs, desktop apps) plus Docker MCP Toolkit, with a few lines of Rust. Think `npx skills`, built as a reusable Rust library with `rmcp`, `rust-mcp-sdk`, and `usage-rs` integrations.
+All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, doctor diagnostics, repair, and an optional interactive TUI across 35 AI clients (IDEs, JetBrains, Neovim, editors, extensions, CLIs, desktop apps) plus Docker MCP Toolkit. Users never have to ask you to add support for their specific client.
 
 ## Quick start (1 line with `rmcp`)
 
@@ -110,14 +110,92 @@ let spec = mcp_dock::docker::DockerServerSpec::new("my-tool", "ghcr.io/org/my-to
 let report = mcp_dock::docker::install_docker_server(&env, "local", &spec, false)?;
 ```
 
-## Supported clients (33 + Docker MCP Toolkit)
+## Doctor, install methods, protocols, and TUI
+
+Choose **how** to install (`InstallMethod::{Auto, Cli, File, Snippet, Upgrade}`), **what kind** of server (`ServerKind::{LocalBinary, PackageRunner, RemoteUrl, Container}`), **which protocol** (`Protocol::{Stdio, StreamableHttp, Sse, Docker}`), and explicit **port** or **backup/restore** policies:
+
+```rust
+let target = mcp_dock::ServerTarget::streamable_http_port("127.0.0.1", 8931, "/mcp")
+    .with_port(9000)
+    .with_header("Authorization", "Bearer $TOKEN");
+let report = mcp_dock::install_target(
+    &env,
+    mcp_dock::Client::Cursor,
+    "my-tool",
+    &target,
+    mcp_dock::InstallOptions {
+        scope: mcp_dock::Scope::User,
+        method: mcp_dock::InstallMethod::File,
+        ..Default::default()
+    },
+)?;
+
+// Roll back or snapshot configs explicitly:
+let bak = mcp_dock::backup_config(&cfg_path, mcp_dock::BackupPolicy::Timestamped)?;
+mcp_dock::restore_backup(&cfg_path)?;
+```
+
+Diagnose and repair broken, missing-binary, stale Homebrew Cellar, or drifted configs:
+
+```rust
+let diag = mcp_dock::diagnose(&env, &mcp_dock::Client::ALL, mcp_dock::Scope::User, &entries);
+let fixed = mcp_dock::doctor_fix(&env, &mcp_dock::Client::ALL, mcp_dock::Scope::User, &entries, false);
+```
+
+Drop-in interactive installer TUI (`features = ["tui"]`):
+
+```rust
+let target = mcp_dock::ServerTarget::local_binary("/path/to/my-mcp", ["mcp"]);
+let outcome = mcp_dock::tui::run_installer_tui("my-mcp", target)?;
+```
+
+## Diagnostics, logging, and companion instruction/rule/agent files
+
+Collect a full read-only JSON/Markdown diagnostic bundle (`OS`, arch, detected clients, config symlinks, backups, CLI probes, and doctor findings):
+
+```rust
+let bundle = mcp_dock::collect_diagnostics(&env, &mcp_dock::Client::ALL, mcp_dock::Scope::User, &entries);
+println!("{}", bundle.to_markdown());
+```
+
+Record structured audit logs (zero stdout/stderr noise) via `TracingSink`, `MemorySink`, or `JsonlFileSink`:
+
+```rust
+let log = mcp_dock::JsonlFileSink::new("/path/to/mcp-dock.jsonl");
+```
+
+Generate inline or import existing instruction, rule, agent, and skill files alongside your MCP installation (shared `AGENTS.md` / `CLAUDE.md` files use `<!-- mcp-dock:<name>:begin/end -->` markers so user content is preserved):
+
+```rust
+let assets = [
+    mcp_dock::CompanionAsset::from_inline(mcp_dock::CompanionKind::Instruction, "my-tool", "Use `my-tool` MCP."),
+    mcp_dock::CompanionAsset::from_file(mcp_dock::CompanionKind::Rule, "my-tool", std::path::Path::new("rules/my-tool.mdc"))?,
+];
+mcp_dock::install_companions(&env, &detected, mcp_dock::Scope::Project, &assets, false)?;
+```
+
+Generate installable deep plugin bundles (`.antigravity-plugin`, `.claude-plugin`, `.cursor-plugin`, `.codex-plugin` + MCP config + rules/skills/agents) over `stdio`, `streamable-http`, `sse`, `websocket`, or `docker`:
+
+```rust
+let spec = mcp_dock::PluginBundleSpec {
+    name: "my-tool".into(),
+    version: "1.0.0".into(),
+    description: "My MCP plugin".into(),
+    author: Some("Acme".into()),
+    server: mcp_dock::ServerTarget::websocket_port("127.0.0.1", 8931, "/ws"),
+    companions: assets.to_vec(),
+};
+mcp_dock::generate_plugin_bundle(std::path::Path::new("./dist/plugin"), &spec, mcp_dock::PluginTarget::All, false)?;
+```
+
+## Supported clients (35 + Docker MCP Toolkit)
 
 - **IDEs**: Antigravity, Cursor, JetBrains (Junie / AI Assistant via `~/.junie/mcp/mcp.json` and `.junie/mcp/mcp.json`), Trae, VS Code, VS Code Insiders, Windsurf (Devin, with legacy `~/.codeium/windsurf` fallback).
 - **Neovim**: MCPHub (`~/.config/mcphub/servers.json` and `.mcphub/servers.json`).
 - **Text editors**: Zed.
 - **IDE extensions**: Augment Code, Cline, Kilo, Roo Code.
 - **CLIs**: Amp (`amp.mcpServers`), Claude Code (`claude mcp` CLI), Codex (`codex mcp` CLI with comment-preserving `config.toml` fallback), Copilot CLI, Droid, Gemini CLI, Grok, Hermes (comment-preserving YAML), Kimi, Kiro, OMP, OpenClaw, OpenCode, Pi, Plank, Qwen Code, Mistral Vibe.
-- **Desktop apps & launchers**: Claude Desktop, Raycast (macOS and Windows), Warp.
+- **Desktop apps & launchers**: Claude Desktop, Jan, LM Studio, Raycast (macOS and Windows), Warp.
 - **Containers**: Docker MCP Toolkit / Gateway (`mcp_dock::docker`).
 
 ## Safety guarantees

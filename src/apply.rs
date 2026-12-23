@@ -15,8 +15,9 @@ use super::tomlfile;
 use super::yamlfile;
 
 /// Where a registration lives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Scope {
+    #[default]
     /// The user's own config, for every project.
     User,
     /// The config file in the current folder.
