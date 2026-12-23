@@ -1,0 +1,60 @@
+[package]
+name = "mcp-dock"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Simple generic library to dock, inspect, repair, and probe stdio MCP servers across 28 AI clients, with 1-line rmcp integration."
+repository = "https://github.com/MustCodeAl/mcp-dock"
+publish = false
+
+[dependencies]
+dirs = "7.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = { version = "3.27", default-features = false }
+toml_edit = "0.25"
+tracing = "0.1"
+which = "8.0"
+
+rmcp = { version = "3.14", default-features = false, features = ["server", "macros"], optional = true }
+rmcp-router = { version = "0.13", default-features = false, optional = true }
+rust-mcp-sdk = { version = "2.2", default-features = false, features = ["server"], optional = true }
+schemars = { version = "1", optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "time", "process"], optional = true }
+usage_lib = { package = "usage-lib", version = "7.6", default-features = false, optional = true }
+
+[features]
+default = []
+rmcp = ["dep:rmcp", "dep:schemars"]
+rmcp-client = ["rmcp", "rmcp/client", "rmcp/transport-child-process", "dep:tokio"]
+rmcp-router = ["rmcp", "dep:rmcp-router"]
+rust-mcp-sdk = ["dep:rust-mcp-sdk"]
+usage-rmcp = ["rmcp", "dep:usage_lib", "dep:tokio"]
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+panic_in_result_fn = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+await_holding_lock = "deny"
+rc_buffer = "deny"
+clone_on_ref_ptr = "deny"
+redundant_clone = "warn"
+large_futures = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
