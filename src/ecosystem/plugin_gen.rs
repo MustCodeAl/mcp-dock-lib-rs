@@ -162,8 +162,10 @@ pub fn generate_plugin_bundle(
     let mut files = Vec::with_capacity(planned.len());
     for (path, content) in planned {
         if !dry_run {
-            fsx::replace(&path, content.as_bytes()).map_err(|e| {
-                InstallError::ConfigRead(format!("cannot write {}: {e}", path.display()))
+            fsx::replace(&path, content.as_bytes()).map_err(|source| InstallError::Io {
+                path: Some(path.clone()),
+                context: "cannot write plugin bundle file".to_owned(),
+                source,
             })?;
         }
         files.push(GeneratedFile {
@@ -214,7 +216,10 @@ fn manifest_json(spec: &PluginBundleSpec, mcp_entry: &str) -> Value {
 fn pretty_json(value: &Value) -> Result<String, InstallError> {
     serde_json::to_string_pretty(value)
         .map(|s| format!("{s}\n"))
-        .map_err(|e| InstallError::ConfigRead(e.to_string()))
+        .map_err(|source| InstallError::External {
+            context: "cannot serialize plugin manifest JSON".to_owned(),
+            source: Box::new(source),
+        })
 }
 
 #[cfg(test)]

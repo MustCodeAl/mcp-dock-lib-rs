@@ -97,7 +97,7 @@ impl DockEvent {
 
 /// Sink receiving structured [`DockEvent`] records.
 pub trait EventSink: std::fmt::Debug + Send + Sync {
-    /// Records one event.
+    /// Emits `event` to the backing sink without panicking or blocking the caller on failure.
     fn record(&self, event: &DockEvent);
 }
 

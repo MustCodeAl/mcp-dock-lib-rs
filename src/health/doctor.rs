@@ -99,7 +99,9 @@ impl DoctorReport {
 /// Diagnoses all `desired` MCP entries across `clients` without modifying disk.
 #[must_use]
 pub fn diagnose(env: &Env, clients: &[Client], scope: Scope, desired: &[Entry]) -> DoctorReport {
-    run_doctor(env, clients, scope, desired, false, true)
+    run_doctor(
+        env, clients, scope, desired, /* attempt_fix = */ false, /* dry_run = */ true,
+    )
 }
 
 /// Diagnoses and repairs broken, stale-Cellar, or drifted stdio registrations across `clients`.
@@ -111,7 +113,9 @@ pub fn doctor_fix(
     desired: &[Entry],
     dry_run: bool,
 ) -> DoctorReport {
-    run_doctor(env, clients, scope, desired, true, dry_run)
+    run_doctor(
+        env, clients, scope, desired, /* attempt_fix = */ true, dry_run,
+    )
 }
 
 fn run_doctor(
@@ -379,6 +383,8 @@ pub enum AuditIssueCode {
     MissingCli,
     /// Executable path points into a versioned Homebrew Cellar directory.
     StaleHomebrewCellar,
+    /// Config references a retired third-party hosted/CLI service (reported non-destructively; never auto-deleted).
+    RetiredService,
 }
 
 /// One automatically detected problematic MCP install finding.
@@ -640,7 +646,13 @@ fn audit_scope_file(
                 "config symlink `{}` points to a missing target",
                 path.display()
             ),
-            evidence: fs::read_link(path).ok().map(|t| t.display().to_string()),
+            evidence: match fs::read_link(path) {
+                Ok(target) => Some(target.display().to_string()),
+                Err(err) => {
+                    tracing::debug!(path = %path.display(), error = %err, "cannot read dangling symlink target");
+                    None
+                }
+            },
             suggestion: "Fix or remove the dangling symlink before reinstalling.".to_owned(),
             auto_fixable: false,
             docs_url: client.docs(),
@@ -764,6 +776,29 @@ fn audit_scope_file(
                 client.id(),
                 format!("{} {}", spec.command, spec.args.join(" ")),
             ));
+        }
+
+        let cmd_and_args = format!("{} {}", spec.command, spec.args.join(" "));
+        let cmd_lower = cmd_and_args.to_ascii_lowercase();
+        if cmd_lower.contains("@smithery/cli") || cmd_lower.contains("smithery.ai") {
+            issues.push(AuditIssue {
+                severity: IssueSeverity::Medium,
+                code: AuditIssueCode::RetiredService,
+                client: client.id(),
+                scope: scope_str,
+                server: Some(name.clone()),
+                path: Some(path.to_path_buf()),
+                line: None,
+                column: None,
+                summary: format!(
+                    "`{name}` depends on a retired hosted MCP service (`smithery`); kept intact without auto-removal"
+                ),
+                evidence: Some(cmd_and_args),
+                suggestion: "Replace with a direct local binary, npx/uvx package, or self-hosted endpoint when ready."
+                    .to_owned(),
+                auto_fixable: false,
+                docs_url: client.docs(),
+            });
         }
 
         let cmd_path = Path::new(&spec.command);

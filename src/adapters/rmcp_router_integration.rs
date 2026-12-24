@@ -4,10 +4,10 @@
 //! tools directly under any namespace in your `rmcp-router` server:
 //!
 //! ```no_run
-//! # use mcp_dock::rmcp::McpInstallerConfig;
+//! # use mcp_dock_lib_rs::rmcp::McpInstallerConfig;
 //! # fn run(config: McpInstallerConfig) -> Result<(), rmcp_router::RouterError> {
 //! let server = rmcp_router::McpRouter::new()
-//!     .merge(mcp_dock::rmcp_router::installer_router("dock", config))
+//!     .merge(mcp_dock_lib_rs::rmcp_router::installer_router("dock", config))
 //!     .try_into_server()?;
 //! # let _ = server;
 //! # Ok(())

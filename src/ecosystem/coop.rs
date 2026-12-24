@@ -83,18 +83,19 @@ pub fn generate_coop_hub(
     let script_path = out_dir.join("mcp_dock_hub.py");
     if !dry_run {
         let code = render_hub_python(spec.lock_ttl_secs);
-        fsx::replace(&script_path, code.as_bytes()).map_err(|e| {
-            InstallError::ConfigRead(format!("cannot write {}: {e}", script_path.display()))
+        fsx::replace(&script_path, code.as_bytes()).map_err(|source| InstallError::Io {
+            path: Some(script_path.clone()),
+            context: "cannot write collaboration hub script".to_owned(),
+            source,
         })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| {
-                    InstallError::ConfigRead(format!(
-                        "cannot chmod 0700 {}: {e}",
-                        script_path.display()
-                    ))
+                .map_err(|source| InstallError::Io {
+                    path: Some(script_path.clone()),
+                    context: "cannot chmod 0700 collaboration hub script".to_owned(),
+                    source,
                 })?;
         }
     }

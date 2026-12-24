@@ -7,9 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::error::InstallError;
-#[cfg(test)]
-use super::runner::NoRunner;
-use super::runner::{Runner, SystemRunner};
+use super::runner::{NoRunner, Runner, SystemRunner};
 
 /// The operating systems whose config locations differ.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,8 +51,15 @@ pub struct Env {
     pub config_dir: PathBuf,
     /// Where per-user program data goes (`dirs::data_dir`).
     pub data_dir: PathBuf,
-    /// `$XDG_CONFIG_HOME` when it is set to an absolute path (Zed on Linux reads it).
+    /// Where per-user local program data goes (`%LOCALAPPDATA%` on Windows,
+    /// `~/Library/Application Support` on macOS, `~/.local/share` on Linux).
+    pub local_data_dir: PathBuf,
+    /// `$XDG_CONFIG_HOME` when it is set to an absolute path (Zed on Linux and Crush read it).
     pub xdg_config_home: Option<PathBuf>,
+    /// Override for Charmbracelet Crush's global config directory (`$CRUSH_GLOBAL_CONFIG`).
+    pub crush_global_config: Option<PathBuf>,
+    /// Override for `oterm`'s data directory (`$OTERM_DATA_DIR`, else `data_dir/oterm`).
+    pub oterm_data_dir: PathBuf,
     /// The folder of Codex's `config.toml`: `$CODEX_HOME`, else `~/.codex`.
     pub codex_home: PathBuf,
     /// The folder of Grok Build's `config.toml`: `$GROK_HOME`, else `~/.grok`.
@@ -86,9 +91,17 @@ impl Env {
         let home = dirs::home_dir().ok_or(InstallError::MissingHomeDir)?;
         let config_dir = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
         let data_dir = dirs::data_dir().unwrap_or_else(|| home.join(".local").join("share"));
+        let local_data_dir =
+            dirs::data_local_dir().unwrap_or_else(|| home.join(".local").join("share"));
         let xdg_config_home = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute());
+        let crush_global_config = std::env::var_os("CRUSH_GLOBAL_CONFIG")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let oterm_data_dir = std::env::var_os("OTERM_DATA_DIR")
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| data_dir.join("oterm"), PathBuf::from);
         let codex_home = env_home_dir("CODEX_HOME", &home, ".codex");
         let grok_home = env_home_dir("GROK_HOME", &home, ".grok");
         let kimi_code_home = env_home_dir("KIMI_CODE_HOME", &home, ".kimi-code");
@@ -106,7 +119,10 @@ impl Env {
             home,
             config_dir,
             data_dir,
+            local_data_dir,
             xdg_config_home,
+            crush_global_config,
+            oterm_data_dir,
             codex_home,
             grok_home,
             kimi_code_home,
@@ -125,21 +141,32 @@ impl Env {
         which::which_in(name, Some(path), &self.cwd).ok()
     }
 
+    /// The `bin` directory inside `cargo_home` (`$CARGO_HOME/bin`).
+    #[must_use]
+    pub fn cargo_bin_dir(&self) -> PathBuf {
+        self.cargo_home.join("bin")
+    }
+
     /// An environment laid out under `root` as `os` would lay it out, with nothing on `PATH`.
-    #[cfg(test)]
+    #[must_use]
     pub fn rooted(root: &Path, os: Os) -> Self {
         let home = root.join("home");
-        let (config_dir, data_dir) = match os {
+        let (config_dir, data_dir, local_data_dir) = match os {
             Os::Mac => {
                 let support = home.join("Library").join("Application Support");
-                (support.clone(), support)
+                (support.clone(), support.clone(), support)
             }
             Os::Windows => {
                 let roaming = root.join("AppData").join("Roaming");
-                (roaming.clone(), roaming)
+                let local = root.join("AppData").join("Local");
+                (roaming.clone(), roaming, local)
             }
-            Os::Linux => (home.join(".config"), home.join(".local").join("share")),
+            Os::Linux => {
+                let share = home.join(".local").join("share");
+                (home.join(".config"), share.clone(), share)
+            }
         };
+        let oterm_data_dir = data_dir.join("oterm");
         Self {
             os,
             codex_home: home.join(".codex"),
@@ -151,7 +178,10 @@ impl Env {
             home,
             config_dir,
             data_dir,
+            local_data_dir,
             xdg_config_home: None,
+            crush_global_config: None,
+            oterm_data_dir,
             cwd: root.join("project"),
             path: None,
             runner: Arc::new(NoRunner),

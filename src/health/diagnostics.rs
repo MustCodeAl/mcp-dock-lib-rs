@@ -138,21 +138,32 @@ pub fn collect_diagnostics(
             Scope::User => client.user_path(env),
             Scope::Project => client.project_path(env),
         };
-        let (config_exists, is_symlink, symlink_target, readable, has_backup) =
-            if let Some(ref p) = config_path {
-                let exists = p.exists();
-                let is_sym = fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
-                let sym_tgt = if is_sym { fs::read_link(p).ok() } else { None };
-                let read_ok = if exists {
-                    fs::read_to_string(p).is_ok()
-                } else {
-                    true
-                };
-                let bak = backups.iter().any(|b| b.client == client.id());
-                (exists, is_sym, sym_tgt, read_ok, bak)
+        let (config_exists, is_symlink, symlink_target, readable, has_backup) = if let Some(ref p) =
+            config_path
+        {
+            let exists = p.exists();
+            let is_sym = fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+            let sym_tgt = if is_sym {
+                match fs::read_link(p) {
+                    Ok(target) => Some(target),
+                    Err(err) => {
+                        tracing::debug!(path = %p.display(), error = %err, "cannot resolve symlink target");
+                        None
+                    }
+                }
             } else {
-                (false, false, None, true, false)
+                None
             };
+            let read_ok = if exists {
+                fs::read_to_string(p).is_ok()
+            } else {
+                true
+            };
+            let bak = backups.iter().any(|b| b.client == client.id());
+            (exists, is_sym, sym_tgt, read_ok, bak)
+        } else {
+            (false, false, None, true, false)
+        };
         let cli_path = client
             .programs()
             .iter()

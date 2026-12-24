@@ -1,39 +1,39 @@
-# mcp-dock
+# mcp-dock-lib-rs
 
-All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, **automatic problematic-install auditing**, compiler-style secret-redacted errors, tool integrity fingerprinting, prompt token budget estimates, reusable **MCP harnesses**, a **cross-agent collaboration hub** (`mcp_dock_hub.py`), OS integrations, and an optional interactive TUI across **42 AI clients** (including **Google Antigravity**), **Docker MCP Toolkit**, **18 online web/workflow/SDK clients**, and **14 external/decompiler bridges** (`Ghidra`, `IDA Pro`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`, `iTerm2`, `Xcode`, `Emacs`, `Cherry Studio`, `Msty`). Users never have to ask you to add support for their specific client.
+All-in-one MCP installation library for Rust (`mcp-dock-lib-rs`). Add `mcp-dock-lib-rs` once to your MCP server and it handles detection, installation, **post-install verification**, **multi-client sync**, **workspace global+project resolution**, **safe project-write secret guard**, **unified `.agents/skills/` Agent Skills Standard**, **versioned history & multi-step rollback**, **cross-platform path lookup & custom install paths**, **OS keychain / `${ENV_VAR}` secret management**, protocol choice, port config, upgrades, **automatic problematic-install & retired-service auditing**, compiler-style secret-redacted errors, full **MCP Inspector** (`tools`/`resources`/`prompts`), tool integrity fingerprinting, prompt token budget estimates, reusable **MCP harnesses**, a **cross-agent collaboration hub** (`mcp_dock_hub.py`), OS integrations, and an optional interactive TUI across **46 AI clients** (including **Google Antigravity**, **Trae / Trae CN**, **Warp**, **Charmbracelet Crush**, **oterm**, **Atlassian Rovo Dev**), **Docker MCP Toolkit**, **18 online web/workflow/SDK clients**, and **19 external/terminal/decompiler bridges** (`iTerm2`, `Zellij`, `Tabby`, `Windows Terminal`, `tmux/termcp`, `Continue.dev`, `Xcode`, `Emacs`, `Cherry Studio`, `Msty`, `Ghidra`, `IDA Pro`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`). Users never have to ask you to add support for their specific client.
 
 ## Documentation
 
 - [docs/README.md](docs/README.md) — full documentation index (Context7-ready via `context7.json` and `llms.txt`)
 - [docs/getting-started.md](docs/getting-started.md) — feature flags, 1-line install, macros, `rmcp`, `rmcp-router`, `rmcp-openapi`, `rust-mcp-sdk`, `usage-rmcp`, and `tui`
-- [docs/clients.md](docs/clients.md) — all 42 native clients (incl. Google Antigravity), 18 web clients, and Docker
-- [docs/audit-errors-and-security.md](docs/audit-errors-and-security.md) — zero-config audit, `ErrorReport`, security, integrity, and token budgets
-- [docs/os-and-bridges.md](docs/os-and-bridges.md) — Windows `odr.exe`, macOS `launchd`/Xcode, Linux `systemd --user`, and 14 external/RE bridges
+- [docs/clients.md](docs/clients.md) — all 46 native clients (incl. Google Antigravity, Trae/Trae CN, Warp, Crush, oterm, Rovo Dev), path lookup & custom paths, 18 web clients, and Docker
+- [docs/audit-errors-and-security.md](docs/audit-errors-and-security.md) — post-install verification, OS keychain secrets, zero-config audit, `ErrorReport`, security, integrity, and token budgets
+- [docs/os-and-bridges.md](docs/os-and-bridges.md) — Windows `odr.exe`, macOS `launchd`/Xcode, Linux `systemd --user`, and 19 external/terminal/RE bridges
 - [docs/harnesses-and-coop.md](docs/harnesses-and-coop.md) — harnesses, plugin bundles, companions, and `mcp_dock_hub.py`
 
 ## Quick start (1 line with `rmcp`)
 
-Add `mcp-dock` from GitHub with the `rmcp` feature enabled:
+Add `mcp-dock-lib-rs` from GitHub with the `rmcp` feature enabled:
 
 ```toml
 [dependencies]
-mcp-dock = { git = "https://github.com/MustCodeAl/mcp-dock", features = ["rmcp"] }
+mcp-dock-lib-rs = { git = "https://github.com/MustCodeAl/mcp-dock-lib-rs", features = ["rmcp"] }
 ```
 
 Install your `rmcp::ServerHandler` into every detected AI client on the user's machine:
 
 ```rust
 // Detects installed clients, preserves Homebrew symlinks, backs up configs atomically.
-let reports = mcp_dock::rmcp::install_detected(&server, ["mcp"])?;
+let reports = mcp_dock_lib_rs::rmcp::install_detected(&server, ["mcp"])?;
 ```
 
 Need scope, env vars, force-overwrite, dry-run, or specific clients?
 
 ```rust
-let reports = mcp_dock::rmcp::for_handler(&server)
+let reports = mcp_dock_lib_rs::rmcp::for_handler(&server)
     .args(["mcp"])
     .env("MY_TOOL_MODE", "fast")
-    .scope(mcp_dock::Scope::User)
+    .scope(mcp_dock_lib_rs::Scope::User)
     .dry_run(true)
     .install_detected()?;
 ```
@@ -41,8 +41,8 @@ let reports = mcp_dock::rmcp::for_handler(&server)
 Without `rmcp`:
 
 ```rust
-let reports = mcp_dock::dock("my-tool", ["mcp"]).install_detected()?;
-let detected = mcp_dock::detected_clients()?;
+let (reports, verified) = mcp_dock_lib_rs::dock("my-tool", ["mcp"]).install_and_verify_detected()?;
+let detected = mcp_dock_lib_rs::detected_clients()?;
 ```
 
 ## Quick start (1 line with `rust-mcp-sdk`)
@@ -64,7 +64,7 @@ let reports = mcp_dock::rust_mcp_sdk::install_server_detected(server.as_ref(), [
 
 `McpInstallerServer` implements `rmcp::ServerHandler` and exposes:
 
-- `mcp_install_clients` (read-only): list all 28 clients, detection status, config format, and paths.
+- `mcp_install_clients` (read-only): list all 45 clients, detection status, config format, and paths.
 - `mcp_install_status` (read-only): report whether entries are `registered`, `drifted`, or `not-registered`.
 - `mcp_install_snippet` (read-only): render copy-paste JSON, TOML, YAML, or CLI snippets.
 - `mcp_install_preview` (read-only): dry-run plan showing exact files, commands, and warnings.

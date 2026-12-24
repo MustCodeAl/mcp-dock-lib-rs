@@ -19,7 +19,26 @@ let snippet = mcp_dock::antigravity_remote_setup(
 );
 ```
 
-## Native clients (42)
+## Native clients (46)
+
+### Querying paths & installing to custom paths
+
+Retrieve any client's resolved config path, backup path, CLI binary path, symlink target, or Unix permissions — or write into a custom path (such as a VS Code named profile or Finder-located Raycast config):
+
+```rust
+let env = mcp_dock::Env::detect()?;
+let path = mcp_dock::client_config_path(&env, mcp_dock::Client::Antigravity, mcp_dock::Scope::User);
+let info = mcp_dock::client_install_info(&env, mcp_dock::Client::Cursor, mcp_dock::Scope::User);
+let report = mcp_dock::dock("my-tool", ["mcp"]).install_to_path(
+    mcp_dock::Client::Vscode,
+    std::path::Path::new("/path/to/profile/mcp.json"),
+)?;
+```
+
+Multi-platform base directories resolved via `mcp_dock::Env`:
+- `<AppSupport>` / `<Config>`: macOS `~/Library/Application Support`, Windows `%APPDATA%`, Linux `~/.config`
+- `<LocalData>`: macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, Linux `~/.local/share`
+- `<Data>`: macOS `~/Library/Application Support`, Windows `%APPDATA%`, Linux `~/.local/share`
 
 ### IDEs
 
@@ -30,6 +49,7 @@ let snippet = mcp_dock::antigravity_remote_setup(
 | `cursor` | Cursor | JSON (`mcpServers`) | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
 | `jetbrains` | JetBrains (Junie / RustRover / IntelliJ / etc.) | JSON (`mcpServers`) | `~/.junie/mcp/mcp.json` | `.junie/mcp/mcp.json` |
 | `trae` | Trae | JSON (`mcpServers`) | `<AppSupport>/Trae/User/mcp.json` | `.trae/mcp.json` |
+| `trae-cn` | Trae CN | JSON (`mcpServers`) | `<AppSupport>/Trae CN/User/mcp.json` | `.trae/mcp.json` |
 | `visual-studio` | Visual Studio | JSON (`servers`) | `~/.mcp.json` (`%USERPROFILE%\.mcp.json`) | `.mcp.json` |
 | `vscode` | Visual Studio Code | JSON (`servers`) | `<Config>/Code/User/mcp.json` | `.vscode/mcp.json` |
 | `vscode-insiders` | VS Code Insiders | JSON (`servers`) | `<Config>/Code - Insiders/User/mcp.json` | `.vscode/mcp.json` |
@@ -49,7 +69,7 @@ let snippet = mcp_dock::antigravity_remote_setup(
 | `auggie` | AugmentCode | JSON (`mcpServers`) | `~/.augment/settings.json` | `.augment/settings.json` |
 | `cline` | Cline | JSON (`mcpServers`) | `<AppSupport>/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | None |
 | `kilo` | Kilo CLI | JSON/JSONC (`mcp`) | `~/.config/kilo/kilo.json[c]` | `.kilo/kilo.json[c]` |
-| `roo-code` | Roo Code | JSON (`mcpServers`) | `<AppSupport>/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json` | None |
+| `roo-code` | Roo Code | JSON (`mcpServers`) | `<AppSupport>/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` (fallback `cline_mcp_settings.json`) | `.roo/mcp.json` |
 
 ### CLIs
 
@@ -73,12 +93,15 @@ let snippet = mcp_dock::antigravity_remote_setup(
 | `pi` | Pi | JSON (`mcpServers`) | `~/.pi/agent/mcp.json` | `.pi/mcp.json` |
 | `plank` | Plank | JSON (`mcpServers`) | `~/.plank/.mcp.json` | `.mcp.json` |
 | `qwen` | Qwen Code | JSON (`mcpServers`) | `~/.qwen/settings.json` | `.qwen/settings.json` |
+| `rovodev` | Atlassian Rovo Dev | JSON (`mcpServers`) | `~/.rovodev/mcp.json` | None |
 | `vibe` | Mistral Vibe | TOML (`[[mcp_servers]]`) | `$VIBE_HOME/config.toml` | `.vibe/config.toml` |
 
 ### Terminals
 
 | ID | Client | Format / Key | User Path | Project Path |
 | --- | --- | --- | --- | --- |
+| `crush` | Charmbracelet Crush | JSON (`mcp`, `type: stdio`) | `$CRUSH_GLOBAL_CONFIG/crush.json` or `<XDG>/crush/crush.json` (Win: `%LOCALAPPDATA%\crush\crush.json`) | `crush.json` / `.crush.json` |
+| `oterm` | oterm (Ollama Terminal) | JSON (`mcpServers`) | `$OTERM_DATA_DIR/config.json` or `<Data>/oterm/config.json` | None |
 | `warp` | Warp | JSON (`mcpServers`) | `~/.warp/.mcp.json` | `.warp/.mcp.json` |
 
 ### Desktop apps & launchers
@@ -86,12 +109,12 @@ let snippet = mcp_dock::antigravity_remote_setup(
 | ID | Client | Format / Key | User Path |
 | --- | --- | --- | --- |
 | `anythingllm` | AnythingLLM Desktop | JSON (`mcpServers`) | `<AppSupport>/anythingllm-desktop/storage/plugins/anythingllm_mcp_servers.json` |
-| `chatbox` | Chatbox | JSON (`mcpServers`) | `~/.config/chatbox/config.json` (`%APPDATA%\chatbox\config.json` on Win) |
+| `chatbox` | Chatbox | JSON (`mcpServers`, UI/deep-link warning) | `<AppSupport>/chatbox/config.json` (Chatbox primarily manages MCP in Settings → MCP or `chatbox://mcp/install?server=<base64>`) |
 | `claude-desktop` | Claude Desktop | JSON (`mcpServers`) | macOS/Windows `<Config>/Claude/claude_desktop_config.json` (`None` on Linux) |
-| `5ire` | 5ire | JSON (`mcpServers`) | `~/.config/5ire/mcp.json` (`%APPDATA%\5ire\mcp.json` on Win) |
+| `5ire` | 5ire | JSON (`mcpServers`) | `<AppSupport>/5ire/mcp.json` (macOS `Application Support/5ire`, Win `%APPDATA%\5ire`, Linux `~/.config/5ire`) |
 | `jan` | Jan | JSON (`mcpServers`) | `<Data>/Jan/data/mcp_config.json` |
 | `lm-studio` | LM Studio | JSON (`mcpServers`) | `~/.lmstudio/mcp.json` |
-| `raycast` | Raycast | JSON (`mcpServers`) | macOS `~/.config/raycast/mcp-config.json`, Windows `%APPDATA%\raycast\mcp-config.json` (`None` on Linux) |
+| `raycast` | Raycast | JSON (`mcpServers`, Finder-path warning) | Raycast manages live `mcp-config.json` in extension storage (`Manage MCP Servers → Show Config File in Finder`; pass to `install_to_path`). Default staging path: macOS `~/.config/raycast/mcp-config.json`, Win `%APPDATA%\raycast\mcp-config.json` (`None` on Linux) |
 
 ## Online web clients, workflow builders & cloud SDKs (18)
 

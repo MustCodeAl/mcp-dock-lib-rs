@@ -1,9 +1,9 @@
 //! Verified catalog of external tool, terminal, launcher, editor, and decompiler/RE MCP bridges.
 //!
 //! Distinguishes tools that do NOT ship their own native `mcp.json` client config (such as iTerm2,
-//! Xcode, Emacs, Cherry Studio, Msty, Ghidra, IDA Pro, Binary Ninja, Radare2, iaito, Rizin, Cutter,
-//! JADX, and Frida) from native MCP client targets in [`crate::client::Client`]. Zero paths are
-//! invented.
+//! Zellij, Tabby, Windows Terminal, tmux/termcp, Continue.dev YAML sequences, Xcode, Emacs, Cherry
+//! Studio, Msty, Ghidra, IDA Pro, Binary Ninja, Radare2, iaito, Rizin, Cutter, JADX, and Frida)
+//! from native MCP client targets in [`crate::client::Client`]. Zero paths are invented.
 
 use serde::Serialize;
 
@@ -63,6 +63,64 @@ pub const ALL: &[ExternalToolIntegration] = &[
         security_warning: Some(
             "Terminal MCP bridges can send arbitrary commands and control sequences to active shells; approve destructive tool calls explicitly.",
         ),
+    },
+    ExternalToolIntegration {
+        id: "zellij",
+        title: "Zellij (Terminal Multiplexer MCP Bridge)",
+        kind: IntegrationKind::TerminalBridge,
+        probe_binaries: &["zellij"],
+        recommended_bridge: "Zellij CLI / multiplexer MCP bridge (stdio)",
+        docs_url: "https://zellij.dev/documentation/",
+        setup_note: "Zellij does not read a native mcp.json file; expose panes/tabs to MCP clients by registering a Zellij MCP bridge server in your AI client.",
+        security_warning: Some(
+            "Terminal multiplexer bridges can write keystrokes into live panes; review destructive actions before approving.",
+        ),
+    },
+    ExternalToolIntegration {
+        id: "tabby",
+        title: "Tabby Terminal (Plugin / Bridge)",
+        kind: IntegrationKind::TerminalBridge,
+        probe_binaries: &["tabby"],
+        recommended_bridge: "tabby-mcp-stdio / Tabby MCP plugin",
+        docs_url: "https://tabby.sh/",
+        setup_note: "Tabby Terminal manages plugins inside its app plugin manager rather than a standalone mcp.json file; install a Tabby MCP bridge plugin and connect your MCP client over loopback/stdio.",
+        security_warning: Some(
+            "Terminal MCP bridges can execute commands in active tabs; bind to loopback/stdio only.",
+        ),
+    },
+    ExternalToolIntegration {
+        id: "windows-terminal",
+        title: "Windows Terminal (ODR / Shell Bridge)",
+        kind: IntegrationKind::TerminalBridge,
+        probe_binaries: &["wt", "wt.exe"],
+        recommended_bridge: "Windows ODR (`odr.exe`) or local stdio terminal bridge",
+        docs_url: "https://learn.microsoft.com/en-us/windows/ai/mcp/overview",
+        setup_note: "Windows Terminal does not read a standalone mcp.json config; on Windows 11, register MCP servers through Windows On-Device Registry (`odr.exe`, see `os_integrations`) or a local stdio bridge.",
+        security_warning: Some(
+            "Restrict terminal bridges to loopback/stdio and require explicit approval for shell writes.",
+        ),
+    },
+    ExternalToolIntegration {
+        id: "termcp",
+        title: "tmux / TTY Terminal Bridge (termcp / tmux-mcp)",
+        kind: IntegrationKind::TerminalBridge,
+        probe_binaries: &["tmux"],
+        recommended_bridge: "npx -y tmux-mcp (or local stdio TTY bridge)",
+        docs_url: "https://github.com/tmux/tmux",
+        setup_note: "Expose active tmux sessions/panes to Antigravity, Claude Code, Cursor, or Warp by registering a stdio tmux MCP bridge server.",
+        security_warning: Some(
+            "A tmux MCP bridge can send input to any attached tmux pane; scope sessions carefully.",
+        ),
+    },
+    ExternalToolIntegration {
+        id: "continue",
+        title: "Continue.dev (YAML Sequence Config)",
+        kind: IntegrationKind::EditorPlugin,
+        probe_binaries: &["cn"],
+        recommended_bridge: "~/.continue/config.yaml or .continue/mcpServers/*.yaml",
+        docs_url: "https://docs.continue.dev/customize/deep-dives/mcp",
+        setup_note: "Continue uses YAML sequences (`mcpServers: - name: ...`) in `~/.continue/config.yaml` or per-server `.yaml` files inside `.continue/mcpServers/` (Agent Mode only).",
+        security_warning: None,
     },
     ExternalToolIntegration {
         id: "xcode",

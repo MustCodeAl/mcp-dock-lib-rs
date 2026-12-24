@@ -175,8 +175,10 @@ pub fn install_docker_server(
         });
     }
 
-    fsx::replace(&yaml_path, yaml.as_bytes()).map_err(|err| {
-        InstallError::ConfigRead(format!("cannot write {}: {err}", yaml_path.display()))
+    fsx::replace(&yaml_path, yaml.as_bytes()).map_err(|source| InstallError::Io {
+        path: Some(yaml_path.clone()),
+        context: "cannot write Docker MCP server YAML".to_owned(),
+        source,
     })?;
 
     if find_docker(env).is_none() {
@@ -220,8 +222,11 @@ pub fn install_docker_server(
 /// Returns [`InstallError::ConfigRead`] if writing fails.
 pub fn write_docker_server_yaml(path: &Path, spec: &DockerServerSpec) -> Result<(), InstallError> {
     let yaml = render_docker_yaml(spec);
-    fsx::replace(path, yaml.as_bytes())
-        .map_err(|err| InstallError::ConfigRead(format!("cannot write {}: {err}", path.display())))
+    fsx::replace(path, yaml.as_bytes()).map_err(|source| InstallError::Io {
+        path: Some(path.to_path_buf()),
+        context: "cannot write Docker MCP server YAML".to_owned(),
+        source,
+    })
 }
 
 fn find_docker(env: &Env) -> Option<PathBuf> {

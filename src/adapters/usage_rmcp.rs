@@ -4,10 +4,10 @@
 //! `rmcp::ServerHandler` without writing MCP tool schemas by hand:
 //!
 //! ```no_run
-//! # fn run(kdl: &str) -> Result<(), mcp_dock::InstallError> {
-//! let server = mcp_dock::usage_rmcp::UsageMcpServer::from_kdl(kdl, "/path/to/my-cli")?;
+//! # fn run(kdl: &str) -> Result<(), mcp_dock_lib_rs::InstallError> {
+//! let server = mcp_dock_lib_rs::usage_rmcp::UsageMcpServer::from_kdl(kdl, "/path/to/my-cli")?;
 //! // Install into every detected AI client on the machine:
-//! let _reports = mcp_dock::rmcp::install_detected(&server, ["mcp"])?;
+//! let _reports = mcp_dock_lib_rs::rmcp::install_detected(&server, ["mcp"])?;
 //! # Ok(())
 //! # }
 //! ```
@@ -100,9 +100,10 @@ impl UsageMcpServer {
     /// # Errors
     /// Returns [`InstallError::ConfigRead`] if `kdl` is not a valid Usage KDL specification.
     pub fn from_kdl(kdl: &str, binary: impl Into<PathBuf>) -> Result<Self, InstallError> {
-        let spec: Spec = kdl
-            .parse()
-            .map_err(|err| InstallError::ConfigRead(format!("invalid Usage KDL spec: {err}")))?;
+        let spec: Spec = kdl.parse().map_err(|source| InstallError::External {
+            context: "invalid Usage KDL spec".to_owned(),
+            source: Box::new(source),
+        })?;
         Ok(Self::from_spec(&spec, binary, &[]))
     }
 
@@ -256,19 +257,22 @@ impl ServerHandler for UsageMcpServer {
                 ));
             };
             let argv = Self::build_argv(mapping, request.arguments.as_ref())?;
-            let output = tokio::process::Command::new(&self.binary)
+            let output = match tokio::process::Command::new(&self.binary)
                 .args(&argv)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .output()
                 .await
-                .map_err(|err| {
-                    ErrorData::internal_error(
+            {
+                Ok(output) => output,
+                Err(err) => {
+                    return Err(ErrorData::internal_error(
                         format!("failed running `{}`: {err}", self.binary.display()),
-                        None,
-                    )
-                })?;
+                        Some(serde_json::json!({ "io_kind": format!("{:?}", err.kind()) })),
+                    ));
+                }
+            };
             let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
             let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
             let body = if output.status.success() {

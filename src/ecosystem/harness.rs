@@ -172,7 +172,10 @@ pub fn generate_harness(
     });
     let policy_text = serde_json::to_string_pretty(&policy)
         .map(|s| format!("{s}\n"))
-        .map_err(|e| InstallError::ConfigRead(format!("cannot serialize policy.json: {e}")))?;
+        .map_err(|source| InstallError::External {
+            context: "cannot serialize policy.json".to_owned(),
+            source: Box::new(source),
+        })?;
     planned.push((out_dir.join("policy.json"), policy_text));
 
     // 3. Per-client snippets / configs (always includes Antigravity by default)
@@ -213,7 +216,10 @@ pub fn generate_harness(
         .collect();
     let eval_text = serde_json::to_string_pretty(&json!({ "harness": spec.name, "cases": cases }))
         .map(|s| format!("{s}\n"))
-        .map_err(|e| InstallError::ConfigRead(format!("cannot serialize eval-cases.json: {e}")))?;
+        .map_err(|source| InstallError::External {
+            context: "cannot serialize eval-cases.json".to_owned(),
+            source: Box::new(source),
+        })?;
     planned.push((out_dir.join("eval-cases.json"), eval_text));
 
     // 5. Portable verification script
@@ -276,8 +282,10 @@ pub fn generate_harness(
     let mut files = Vec::with_capacity(planned.len());
     for (path, content) in planned {
         if !dry_run {
-            fsx::replace(&path, content.as_bytes()).map_err(|e| {
-                InstallError::ConfigRead(format!("cannot write {}: {e}", path.display()))
+            fsx::replace(&path, content.as_bytes()).map_err(|source| InstallError::Io {
+                path: Some(path.clone()),
+                context: "cannot write harness file".to_owned(),
+                source,
             })?;
         }
         files.push(GeneratedFile {

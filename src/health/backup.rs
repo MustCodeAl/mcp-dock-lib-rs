@@ -68,12 +68,10 @@ pub fn backup_config(
             dest.display()
         )));
     }
-    fs::copy(config_path, &dest).map_err(|err| {
-        InstallError::ConfigRead(format!(
-            "cannot back up {} to {}: {err}",
-            config_path.display(),
-            dest.display()
-        ))
+    fs::copy(config_path, &dest).map_err(|source| InstallError::Io {
+        path: Some(dest.clone()),
+        context: format!("cannot back up {}", config_path.display()),
+        source,
     })?;
     Ok(Some(dest))
 }
@@ -94,12 +92,10 @@ pub fn restore_backup(config_path: &Path) -> Result<bool, InstallError> {
             src.display()
         )));
     }
-    fs::copy(&src, config_path).map_err(|err| {
-        InstallError::ConfigRead(format!(
-            "cannot restore {} from {}: {err}",
-            config_path.display(),
-            src.display()
-        ))
+    fs::copy(&src, config_path).map_err(|source| InstallError::Io {
+        path: Some(config_path.to_path_buf()),
+        context: format!("cannot restore from {}", src.display()),
+        source,
     })?;
     Ok(true)
 }
@@ -172,8 +168,12 @@ pub fn upgrade_registered_entries(
 ) -> Vec<ClientReport> {
     let mut reports = Vec::new();
     for &client in clients {
-        let Ok(existing) = registered(env, client, scope) else {
-            continue;
+        let existing = match registered(env, client, scope) {
+            Ok(existing) => existing,
+            Err(error) => {
+                tracing::debug!(client = client.id(), %error, "skipping unreadable client config during upgrade");
+                continue;
+            }
         };
         let to_upgrade: Vec<Entry> = names
             .iter()

@@ -1,10 +1,10 @@
 //! Optional interactive terminal UI (`tui` feature) for docking, inspecting, and repairing
-//! MCP servers across all 33 supported clients without writing your own TUI.
+//! MCP servers across all 46 supported clients without writing your own TUI.
 //!
 //! ```no_run
-//! # fn run() -> Result<(), mcp_dock::InstallError> {
-//! let target = mcp_dock::ServerTarget::local_binary("/path/to/my-mcp", ["mcp"]);
-//! let _outcome = mcp_dock::tui::run_installer_tui("my-mcp", target)?;
+//! # fn run() -> Result<(), mcp_dock_lib_rs::InstallError> {
+//! let target = mcp_dock_lib_rs::ServerTarget::local_binary("/path/to/my-mcp", ["mcp"]);
+//! let _outcome = mcp_dock_lib_rs::tui::run_installer_tui("my-mcp", target)?;
 //! # Ok(())
 //! # }
 //! ```
@@ -50,6 +50,14 @@ pub struct TuiOutcome {
     pub method: InstallMethod,
     /// `true` when the user exited without running an install.
     pub cancelled: bool,
+}
+
+impl TuiOutcome {
+    /// Returns `true` when the user exited the installer without applying changes.
+    #[must_use]
+    pub const fn was_cancelled(&self) -> bool {
+        self.cancelled
+    }
 }
 
 /// Pure, headless state machine powering the installer TUI (unit-testable without a TTY).
@@ -182,7 +190,9 @@ impl TuiState {
         }];
         let clients: Vec<Client> = self.selected_clients();
         let report = if fix_now {
-            doctor_fix(env, &clients, self.scope, &desired, false)
+            doctor_fix(
+                env, &clients, self.scope, &desired, /* dry_run = */ false,
+            )
         } else {
             diagnose(env, &clients, self.scope, &desired)
         };
@@ -235,14 +245,23 @@ pub fn run_installer_tui(
     let env = Env::detect()?;
     let mut state = TuiState::new(&env, name, target);
 
-    enable_raw_mode()
-        .map_err(|e| InstallError::ConfigRead(format!("failed enabling raw mode: {e}")))?;
+    enable_raw_mode().map_err(|source| InstallError::Io {
+        path: None,
+        context: "failed enabling raw mode".to_owned(),
+        source,
+    })?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)
-        .map_err(|e| InstallError::ConfigRead(format!("failed entering alt screen: {e}")))?;
+    execute!(stdout, EnterAlternateScreen).map_err(|source| InstallError::Io {
+        path: None,
+        context: "failed entering alt screen".to_owned(),
+        source,
+    })?;
     let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)
-        .map_err(|e| InstallError::ConfigRead(format!("failed creating terminal: {e}")))?;
+    let mut terminal = Terminal::new(backend).map_err(|source| InstallError::Io {
+        path: None,
+        context: "failed creating terminal".to_owned(),
+        source,
+    })?;
 
     let result = event_loop(&mut terminal, &env, &mut state);
 
@@ -261,10 +280,17 @@ fn event_loop(
     loop {
         terminal
             .draw(|frame| draw_ui(frame, state))
-            .map_err(|e| InstallError::ConfigRead(format!("failed drawing TUI: {e}")))?;
+            .map_err(|source| InstallError::Io {
+                path: None,
+                context: "failed drawing TUI".to_owned(),
+                source,
+            })?;
 
-        let Event::Key(key) = event::read()
-            .map_err(|e| InstallError::ConfigRead(format!("failed reading terminal input: {e}")))?
+        let Event::Key(key) = event::read().map_err(|source| InstallError::Io {
+            path: None,
+            context: "failed reading terminal input".to_owned(),
+            source,
+        })?
         else {
             continue;
         };
@@ -288,8 +314,8 @@ fn event_loop(
             KeyCode::Char('n') => state.select_none(),
             KeyCode::Char('m') => state.cycle_method(),
             KeyCode::Char('s') => state.toggle_scope(),
-            KeyCode::Char('d') => state.run_doctor(env, false),
-            KeyCode::Char('f') => state.run_doctor(env, true),
+            KeyCode::Char('d') => state.run_doctor(env, /* fix_now = */ false),
+            KeyCode::Char('f') => state.run_doctor(env, /* fix_now = */ true),
             KeyCode::Enter => {
                 let reports = state.apply(env)?;
                 return Ok(TuiOutcome {

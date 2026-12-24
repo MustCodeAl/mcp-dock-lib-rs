@@ -24,11 +24,16 @@ let caps = mcp_dock::detect_os_capabilities(&env);
 
 ## External tool & decompiler / RE bridges (`mcp_dock::integrations`)
 
-Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock::integrations::ALL` catalogs 14 verified bridges without inventing config paths:
+Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/YAML sequences/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock::integrations::ALL` catalogs 19 verified bridges without inventing config paths:
 
 | ID | Tool | Kind | Upstream bridge |
 | --- | --- | --- | --- |
 | `iterm2` | iTerm2 | `TerminalBridge` | `iterm-mcp` / `iterm2-mcp-server` (requires iTerm2 Python API) |
+| `zellij` | Zellij | `TerminalBridge` | Zellij CLI / multiplexer MCP bridge (stdio) |
+| `tabby` | Tabby Terminal | `TerminalBridge` | `tabby-mcp-stdio` / Tabby MCP plugin |
+| `windows-terminal` | Windows Terminal | `TerminalBridge` | Windows ODR (`odr.exe`) or local stdio bridge |
+| `termcp` | tmux / TTY Bridge | `TerminalBridge` | `tmux-mcp` / local stdio TTY bridge |
+| `continue` | Continue.dev | `EditorPlugin` | YAML sequences in `~/.continue/config.yaml` or `.continue/mcpServers/*.yaml` |
 | `xcode` | Xcode 26+ | `PlatformBridge` | `xcrun mcpbridge` |
 | `emacs` | Emacs | `EditorPlugin` | `mcp.el` (`render_emacs_mcp_el_snippet`) |
 | `cherry-studio` | Cherry Studio | `UiImportApp` | UI `Import from JSON` (`mcpServers`) |

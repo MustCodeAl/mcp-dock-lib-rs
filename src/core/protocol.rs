@@ -646,8 +646,10 @@ fn write_remote_json(
     report: &mut ClientReport,
 ) -> Result<(), InstallError> {
     let mut doc: Value = if path.exists() {
-        let raw = std::fs::read_to_string(path).map_err(|e| {
-            InstallError::ConfigRead(format!("cannot read {}: {e}", path.display()))
+        let raw = std::fs::read_to_string(path).map_err(|source| InstallError::Io {
+            path: Some(path.to_path_buf()),
+            context: "cannot read client config".to_owned(),
+            source,
         })?;
         if fsx::has_comments(&raw) {
             report.problem = Some(Problem::Refused {
@@ -659,8 +661,9 @@ fn write_remote_json(
             });
             return Ok(());
         }
-        serde_json::from_str(&raw).map_err(|e| {
-            InstallError::ConfigRead(format!("invalid JSON in {}: {e}", path.display()))
+        serde_json::from_str(&raw).map_err(|source| InstallError::External {
+            context: format!("invalid JSON in {}", path.display()),
+            source: Box::new(source),
         })?
     } else {
         json!({})
@@ -694,10 +697,17 @@ fn write_remote_json(
     };
 
     if matches!(status, Status::Added | Status::Replaced) {
-        let rendered = serde_json::to_string_pretty(&doc)
-            .map_err(|e| InstallError::ConfigRead(e.to_string()))?;
-        fsx::replace(path, format!("{rendered}\n").as_bytes()).map_err(|e| {
-            InstallError::ConfigRead(format!("cannot write {}: {e}", path.display()))
+        let rendered =
+            serde_json::to_string_pretty(&doc).map_err(|source| InstallError::External {
+                context: "cannot serialize client JSON".to_owned(),
+                source: Box::new(source),
+            })?;
+        fsx::replace(path, format!("{rendered}\n").as_bytes()).map_err(|source| {
+            InstallError::Io {
+                path: Some(path.to_path_buf()),
+                context: "cannot write client config".to_owned(),
+                source,
+            }
         })?;
     }
     report.entries.push(EntryReport {

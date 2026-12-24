@@ -74,10 +74,15 @@ pub const CLAUDE_DESKTOP_WARNING: &str = "the Claude app rewrites claude_desktop
 while it runs, and an entry written while it ran was dropped: quit Claude before this \
 and open it again after";
 
-/// Printed for Raycast so users know how to import `mcp-config.json` into Raycast's managed store.
-pub const RAYCAST_CONFIG_WARNING: &str = "Raycast loads MCP servers through Manage MCP Servers: \
-run Import MCP Servers on this mcp-config.json file (or paste the --print snippet via \
-Manage MCP Servers -> Show Config File in Finder)";
+/// Printed for Raycast so users know Raycast manages `mcp-config.json` inside its extension store.
+pub const RAYCAST_CONFIG_WARNING: &str = "Raycast manages its live mcp-config.json inside its \
+extension storage directory rather than a fixed path: run Manage MCP Servers -> Show Config File \
+in Finder (and pass that path to install_to_path), or import/paste the snippet via Manage MCP Servers";
+
+/// Printed for Chatbox so users know Chatbox primarily imports MCP servers via UI or deep links.
+pub const CHATBOX_CONFIG_WARNING: &str = "Chatbox Desktop primarily manages MCP servers in \
+Settings -> MCP (or via chatbox://mcp/install?server=<base64> deep links); verify the server appears \
+in Settings -> MCP after restarting Chatbox";
 
 /// The config file for `client` in `scope`, or the reason there is none.
 fn location(job: &Job<'_>, client: Client) -> Result<PathBuf, Problem> {
@@ -106,6 +111,8 @@ pub fn perform(job: &Job<'_>, client: Client, task: &Task<'_>) -> ClientReport {
         report.warnings.push(CLAUDE_DESKTOP_WARNING.to_owned());
     } else if client == Client::Raycast {
         report.warnings.push(RAYCAST_CONFIG_WARNING.to_owned());
+    } else if client == Client::Chatbox {
+        report.warnings.push(CHATBOX_CONFIG_WARNING.to_owned());
     }
     let path = match location(job, client) {
         Ok(path) => path,

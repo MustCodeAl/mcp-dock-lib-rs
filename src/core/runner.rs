@@ -66,11 +66,9 @@ impl Runner for SystemRunner {
 }
 
 /// The runner of an environment built for a test: it starts nothing and finds nothing.
-#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoRunner;
 
-#[cfg(test)]
 impl Runner for NoRunner {
     fn run(&self, cmd: &Cmd) -> Result<(), String> {
         Err(format!("`{}` was not run: this is a test", cmd.display()))

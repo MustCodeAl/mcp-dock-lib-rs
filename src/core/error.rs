@@ -117,7 +117,14 @@ pub fn extract_line_col(message: &str) -> Option<(usize, usize)> {
 /// Builds a secret-redacted numbered source excerpt centered on `line` with a caret at `col`.
 #[must_use]
 pub fn build_source_excerpt(path: &Path, line: usize, col: usize) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
+    let raw = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            tracing::debug!(path = %path.display(), error = %err, "cannot read source excerpt");
+            return None;
+        }
+    };
     let lines: Vec<&str> = raw.lines().collect();
     if line == 0 || line > lines.len() {
         return None;
@@ -128,7 +135,7 @@ pub fn build_source_excerpt(path: &Path, line: usize, col: usize) -> Option<Stri
     let mut out = String::new();
     out.push_str(&format!("{:>width$} |\n", ""));
     for n in start..=end {
-        let safe_line = crate::security::redact_secrets(lines[n - 1]);
+        let safe_line = crate::redact::redact_secrets(lines[n - 1]);
         out.push_str(&format!("{n:>width$} | {safe_line}\n"));
         if n == line {
             let caret_pad = col.saturating_sub(1).min(safe_line.len());
@@ -177,6 +184,29 @@ pub enum InstallError {
         /// First non-empty stderr or stdout diagnostic from the child process.
         detail: String,
     },
+    /// A filesystem I/O operation failed while reading or writing a file.
+    Io {
+        /// Optional path involved in the operation.
+        path: Option<PathBuf>,
+        /// Operation context (e.g. `"read secret file"`).
+        context: String,
+        /// Underlying OS I/O error.
+        source: io::Error,
+    },
+    /// A required environment variable was missing or contained invalid Unicode.
+    EnvVar {
+        /// Environment variable name.
+        name: String,
+        /// Underlying [`std::env::VarError`].
+        source: std::env::VarError,
+    },
+    /// A serialization, parsing, or adapter error preserving the underlying typed source error.
+    External {
+        /// Operation context describing what failed.
+        context: String,
+        /// Underlying typed error source.
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 }
 
 impl InstallError {
@@ -191,6 +221,9 @@ impl InstallError {
             Self::ConfigRead(_) => "MCPDOCK-E005",
             Self::CommandSpawn { .. } => "MCPDOCK-E006",
             Self::CommandFailed { .. } => "MCPDOCK-E007",
+            Self::Io { .. } => "MCPDOCK-E008",
+            Self::EnvVar { .. } => "MCPDOCK-E009",
+            Self::External { .. } => "MCPDOCK-E010",
         }
     }
 
@@ -262,7 +295,7 @@ impl InstallError {
                 docs_url: None,
             },
             Self::ConfigRead(message) => {
-                let safe_msg = crate::security::redact_secrets(message);
+                let safe_msg = crate::redact::redact_secrets(message);
                 let loc = extract_line_col(&safe_msg);
                 let path = extract_path(&safe_msg);
                 let excerpt = match (&path, loc) {
@@ -307,7 +340,7 @@ impl InstallError {
                 }
             }
             Self::CommandSpawn { command, source } => {
-                let safe_cmd = crate::security::redact_secrets(command);
+                let safe_cmd = crate::redact::redact_secrets(command);
                 ErrorReport {
                     code: self.code(),
                     title: format!("cannot run `{safe_cmd}`: {source}"),
@@ -336,8 +369,8 @@ impl InstallError {
                 status,
                 detail,
             } => {
-                let safe_cmd = crate::security::redact_secrets(command);
-                let safe_detail = crate::security::redact_secrets(detail);
+                let safe_cmd = crate::redact::redact_secrets(command);
+                let safe_detail = crate::redact::redact_secrets(detail);
                 ErrorReport {
                     code: self.code(),
                     title: format!("`{safe_cmd}` exited with {status}: {safe_detail}"),
@@ -355,6 +388,59 @@ impl InstallError {
                     docs_url: None,
                 }
             }
+            Self::Io {
+                path,
+                context,
+                source,
+            } => ErrorReport {
+                code: self.code(),
+                title: match path {
+                    Some(p) => format!("{context} ({}): {source}", p.display()),
+                    None => format!("{context}: {source}"),
+                },
+                client: None,
+                server: None,
+                path: path.clone(),
+                line: None,
+                column: None,
+                excerpt: None,
+                why: Some("The filesystem operation returned an OS error.".to_owned()),
+                fixes: vec![
+                    "Verify the parent directory exists and permissions allow access.".to_owned(),
+                ],
+                docs_url: None,
+            },
+            Self::EnvVar { name, source } => ErrorReport {
+                code: self.code(),
+                title: format!("environment variable `{name}` unavailable: {source}"),
+                client: None,
+                server: None,
+                path: None,
+                line: None,
+                column: None,
+                excerpt: None,
+                why: Some(
+                    "The referenced secret environment variable is not exported or not valid UTF-8."
+                        .to_owned(),
+                ),
+                fixes: vec![format!(
+                    "Export `{name}` in your shell or configure it in your OS keychain."
+                )],
+                docs_url: None,
+            },
+            Self::External { context, source } => ErrorReport {
+                code: self.code(),
+                title: crate::redact::redact_secrets(&format!("{context}: {source}")),
+                client: None,
+                server: None,
+                path: None,
+                line: None,
+                column: None,
+                excerpt: None,
+                why: Some("An underlying parser, serializer, or MCP transport returned an error.".to_owned()),
+                fixes: vec!["Inspect the underlying error cause and re-run with tracing enabled.".to_owned()],
+                docs_url: None,
+            },
         }
     }
 
@@ -390,12 +476,12 @@ impl fmt::Display for InstallError {
             Self::CanonicalizeExe { path, source } => {
                 write!(f, "cannot resolve {}: {source:#}", path.display())
             }
-            Self::ConfigRead(message) => f.write_str(&crate::security::redact_secrets(message)),
+            Self::ConfigRead(message) => f.write_str(&crate::redact::redact_secrets(message)),
             Self::CommandSpawn { command, source } => {
                 write!(
                     f,
                     "cannot run `{}`: {source:#}",
-                    crate::security::redact_secrets(command)
+                    crate::redact::redact_secrets(command)
                 )
             }
             Self::CommandFailed {
@@ -405,9 +491,25 @@ impl fmt::Display for InstallError {
             } => write!(
                 f,
                 "`{}` exited with {status}: {}",
-                crate::security::redact_secrets(command),
-                crate::security::redact_secrets(detail)
+                crate::redact::redact_secrets(command),
+                crate::redact::redact_secrets(detail)
             ),
+            Self::Io {
+                path: Some(path),
+                context,
+                source,
+            } => write!(f, "{context} ({}): {source:#}", path.display()),
+            Self::Io {
+                path: None,
+                context,
+                source,
+            } => write!(f, "{context}: {source:#}"),
+            Self::EnvVar { name, source } => {
+                write!(f, "environment variable `{name}` unavailable: {source:#}")
+            }
+            Self::External { context, source } => f.write_str(&crate::redact::redact_secrets(
+                &format!("{context}: {source:#}"),
+            )),
         }
     }
 }
@@ -418,7 +520,10 @@ impl std::error::Error for InstallError {
             Self::CurrentDir(source)
             | Self::CurrentExe(source)
             | Self::CanonicalizeExe { source, .. }
-            | Self::CommandSpawn { source, .. } => Some(source),
+            | Self::CommandSpawn { source, .. }
+            | Self::Io { source, .. } => Some(source),
+            Self::EnvVar { source, .. } => Some(source),
+            Self::External { source, .. } => Some(source.as_ref()),
             Self::MissingHomeDir | Self::ConfigRead(_) | Self::CommandFailed { .. } => None,
         }
     }

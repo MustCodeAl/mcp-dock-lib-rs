@@ -9,10 +9,10 @@
 /// # Examples
 ///
 /// ```
-/// let entry = mcp_dock::dock_entry!("demo", "/usr/local/bin/demo-mcp", ["mcp"]);
+/// let entry = mcp_dock_lib_rs::dock_entry!("demo", "/usr/local/bin/demo-mcp", ["mcp"]);
 /// assert_eq!(entry.name, "demo");
 ///
-/// let with_env = mcp_dock::dock_entry!(
+/// let with_env = mcp_dock_lib_rs::dock_entry!(
 ///     "demo",
 ///     "/usr/local/bin/demo-mcp",
 ///     ["mcp", "--fast"],
@@ -53,8 +53,8 @@ macro_rules! dock_entry {
 /// Registers the currently running executable into every detected MCP client in one call.
 ///
 /// ```no_run
-/// let reports = mcp_dock::dock_install!("my-tool", ["mcp"])?;
-/// # Ok::<(), mcp_dock::InstallError>(())
+/// let reports = mcp_dock_lib_rs::dock_install!("my-tool", ["mcp"])?;
+/// # Ok::<(), mcp_dock_lib_rs::InstallError>(())
 /// ```
 #[macro_export]
 macro_rules! dock_install {
@@ -72,9 +72,9 @@ macro_rules! dock_install {
 /// expected server list.
 ///
 /// ```no_run
-/// let report = mcp_dock::dock_audit!()?;
+/// let report = mcp_dock_lib_rs::dock_audit!()?;
 /// println!("{}", report.format_human());
-/// # Ok::<(), mcp_dock::InstallError>(())
+/// # Ok::<(), mcp_dock_lib_rs::InstallError>(())
 /// ```
 #[macro_export]
 macro_rules! dock_audit {
@@ -89,9 +89,9 @@ macro_rules! dock_audit {
 /// Builds a `Vec<(String, ServerTarget)>` for [`crate::HarnessSpec::new`].
 ///
 /// ```
-/// use mcp_dock::ServerTarget;
+/// use mcp_dock_lib_rs::ServerTarget;
 ///
-/// let servers = mcp_dock::dock_targets![
+/// let servers = mcp_dock_lib_rs::dock_targets![
 ///     "demo" => ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
 ///     "remote" => ServerTarget::streamable_http("https://mcp.example.com/mcp"),
 /// ];

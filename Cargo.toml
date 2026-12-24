@@ -1,11 +1,11 @@
 [package]
-name = "mcp-dock"
-version = "0.3.0"
+name = "mcp-dock-lib-rs"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-description = "All-in-one Rust library to dock, audit, repair, and probe MCP servers across 42 AI clients, 18 web clients, OS registries, RE/decompiler bridges, harnesses, and a cross-agent hub."
-repository = "https://github.com/MustCodeAl/mcp-dock"
+description = "All-in-one Rust library to dock, sync, verify, audit, repair, and probe MCP servers across 46 AI clients, Agent Skills, 18 web clients, OS registries, terminal/RE bridges, harnesses, and a cross-agent hub."
+repository = "https://github.com/MustCodeAl/mcp-dock-lib-rs"
 publish = false
 
 [dependencies]
@@ -31,12 +31,12 @@ usage_lib = { package = "usage-lib", version = "7.6", default-features = false, 
 [features]
 default = []
 openapi = ["rmcp", "dep:rmcp-openapi", "dep:url"]
-rmcp = ["dep:rmcp", "dep:schemars"]
-rmcp-client = ["rmcp", "rmcp/client", "rmcp/transport-child-process", "dep:tokio"]
+rmcp = ["dep:rmcp", "dep:schemars", "dep:tokio"]
+rmcp-client = ["rmcp", "rmcp/client", "rmcp/transport-child-process"]
 rmcp-router = ["rmcp", "dep:rmcp-router"]
 rust-mcp-sdk = ["dep:rust-mcp-sdk"]
 tui = ["dep:ratatui", "dep:crossterm"]
-usage-rmcp = ["rmcp", "dep:usage_lib", "dep:tokio"]
+usage-rmcp = ["rmcp", "dep:usage_lib"]
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time"] }

@@ -66,11 +66,10 @@ impl CompanionAsset {
         name: impl Into<String>,
         path: &Path,
     ) -> Result<Self, InstallError> {
-        let content = fs::read_to_string(path).map_err(|err| {
-            InstallError::ConfigRead(format!(
-                "cannot read companion file {}: {err}",
-                path.display()
-            ))
+        let content = fs::read_to_string(path).map_err(|source| InstallError::Io {
+            path: Some(path.to_path_buf()),
+            context: "cannot read companion file".to_owned(),
+            source,
         })?;
         Ok(Self::from_inline(kind, name, content))
     }
@@ -173,8 +172,10 @@ pub fn install_companions(
             let is_shared_instruction = asset.kind == CompanionKind::Instruction;
             let next_content = if is_shared_instruction {
                 let existing = if path.exists() {
-                    fs::read_to_string(&path).map_err(|e| {
-                        InstallError::ConfigRead(format!("cannot read {}: {e}", path.display()))
+                    fs::read_to_string(&path).map_err(|source| InstallError::Io {
+                        path: Some(path.clone()),
+                        context: "cannot read companion file".to_owned(),
+                        source,
                     })?
                 } else {
                     String::new()
@@ -184,14 +185,25 @@ pub fn install_companions(
                 ensure_trailing_newline(&asset.content)
             };
 
-            let prev = fs::read_to_string(&path).ok();
+            let prev = match fs::read_to_string(&path) {
+                Ok(text) => Some(text),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => {
+                    tracing::debug!(path = %path.display(), error = %err, "cannot read existing companion file");
+                    None
+                }
+            };
             let status = if prev.as_deref() == Some(next_content.as_str()) {
                 "unchanged"
             } else if dry_run {
                 "dry-run"
             } else {
-                fsx::replace(&path, next_content.as_bytes()).map_err(|e| {
-                    InstallError::ConfigRead(format!("cannot write {}: {e}", path.display()))
+                fsx::replace(&path, next_content.as_bytes()).map_err(|source| {
+                    InstallError::Io {
+                        path: Some(path.clone()),
+                        context: "cannot write companion file".to_owned(),
+                        source,
+                    }
                 })?;
                 if prev.is_some() {
                     "updated"
@@ -240,8 +252,10 @@ pub fn remove_companions(
                 continue;
             }
             if asset.kind == CompanionKind::Instruction {
-                let existing = fs::read_to_string(&path).map_err(|e| {
-                    InstallError::ConfigRead(format!("cannot read {}: {e}", path.display()))
+                let existing = fs::read_to_string(&path).map_err(|source| InstallError::Io {
+                    path: Some(path.clone()),
+                    context: "cannot read companion file".to_owned(),
+                    source,
                 })?;
                 let Some(updated) = remove_managed_block(&existing, &asset.name) else {
                     reports.push(CompanionReport {
@@ -254,13 +268,17 @@ pub fn remove_companions(
                     continue;
                 };
                 if !dry_run {
-                    fsx::replace(&path, updated.as_bytes()).map_err(|e| {
-                        InstallError::ConfigRead(format!("cannot write {}: {e}", path.display()))
+                    fsx::replace(&path, updated.as_bytes()).map_err(|source| InstallError::Io {
+                        path: Some(path.clone()),
+                        context: "cannot update companion file".to_owned(),
+                        source,
                     })?;
                 }
             } else if !dry_run {
-                fs::remove_file(&path).map_err(|e| {
-                    InstallError::ConfigRead(format!("cannot remove {}: {e}", path.display()))
+                fs::remove_file(&path).map_err(|source| InstallError::Io {
+                    path: Some(path.clone()),
+                    context: "cannot remove companion file".to_owned(),
+                    source,
                 })?;
             }
             reports.push(CompanionReport {

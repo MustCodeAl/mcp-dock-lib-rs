@@ -22,8 +22,9 @@ use crate::security::validate_endpoint_url;
 /// if `rmcp-openapi` rejects the OpenAPI specification.
 pub fn server_from_value(spec_json: Value, base_url: &str) -> Result<Server, InstallError> {
     validate_endpoint_url(base_url)?;
-    let parsed_url = Url::parse(base_url).map_err(|err| {
-        InstallError::ConfigRead(format!("invalid OpenAPI base URL `{base_url}`: {err}"))
+    let parsed_url = Url::parse(base_url).map_err(|source| InstallError::External {
+        context: format!("invalid OpenAPI base URL `{base_url}`"),
+        source: Box::new(source),
     })?;
     let mut server = Server::builder()
         .openapi_spec(spec_json)
@@ -31,7 +32,10 @@ pub fn server_from_value(spec_json: Value, base_url: &str) -> Result<Server, Ins
         .build();
     server
         .load_openapi_spec()
-        .map_err(|err| InstallError::ConfigRead(format!("failed to load OpenAPI spec: {err}")))?;
+        .map_err(|source| InstallError::External {
+            context: "failed to load OpenAPI spec".to_owned(),
+            source: Box::new(source),
+        })?;
     Ok(server)
 }
 
@@ -39,14 +43,17 @@ pub fn server_from_value(spec_json: Value, base_url: &str) -> Result<Server, Ins
 /// verifies every operation can be mapped to an MCP tool.
 ///
 /// # Errors
-/// Returns [`InstallError::ConfigRead`] if reading, JSON parsing, URL validation, or OpenAPI
+/// Returns [`InstallError`] if reading, JSON parsing, URL validation, or OpenAPI
 /// loading fails.
 pub fn server_from_file(path: &Path, base_url: &str) -> Result<Server, InstallError> {
-    let raw = std::fs::read_to_string(path).map_err(|err| {
-        InstallError::ConfigRead(format!("cannot read {}: {err}", path.display()))
+    let raw = std::fs::read_to_string(path).map_err(|source| InstallError::Io {
+        path: Some(path.to_path_buf()),
+        context: "cannot read OpenAPI spec".to_owned(),
+        source,
     })?;
-    let value: Value = serde_json::from_str(&raw).map_err(|err| {
-        InstallError::ConfigRead(format!("{}: is not valid JSON ({err})", path.display()))
+    let value: Value = serde_json::from_str(&raw).map_err(|source| InstallError::External {
+        context: format!("{}: is not valid JSON", path.display()),
+        source: Box::new(source),
     })?;
     server_from_value(value, base_url)
 }

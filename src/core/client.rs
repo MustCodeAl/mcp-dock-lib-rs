@@ -1,12 +1,9 @@
-//! The MCP clients `mcp-install` knows, and where each keeps its config.
+//! The MCP clients `mcp-dock` knows, and where each keeps its config.
 //!
-//! Every location and format here was checked against the client's own documentation; the
-//! page is named beside it. A client whose format could not be confirmed is left out:
-//!
-//! - Windsurf: its documentation moved to Devin Desktop, which lists a different file
-//!   (`~/.config/devin/mcp_config.json`) and does not mention `~/.codeium/windsurf`.
-//! - LM Studio: its documentation says to open the file from the app (Program, Install, Edit
-//!   mcp.json) and never gives its path.
+//! Every location and format here is checked against the client's documentation (named in
+//! [`Client::docs`]). Tools that do not read a standalone editable config file (such as iTerm2,
+//! Zellij, Tabby, Windows Terminal, Continue.dev YAML sequences, Xcode, Emacs, Cherry Studio,
+//! Msty, and decompiler bridges) live in [`crate::integrations`] instead of fabricating paths.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -30,7 +27,7 @@ pub enum ClientCategory {
     Extension,
     /// Terminal / CLI coding agent (Amp, Claude Code, Codex, Copilot, Gemini CLI, OpenCode, etc.).
     Cli,
-    /// Terminal emulator with native MCP config (Warp).
+    /// Terminal emulator or terminal-native AI client with native MCP config (Warp, Crush, oterm).
     Terminal,
     /// Desktop app or launcher (AnythingLLM, Chatbox, Claude Desktop, 5ire, Jan, LM Studio, Raycast).
     App,
@@ -98,6 +95,8 @@ pub enum Client {
     Codex,
     /// GitHub Copilot.
     Copilot,
+    /// Charmbracelet Crush terminal coding agent (`crush.json`, key `mcp`).
+    Crush,
     /// Cursor code editor configuration target.
     Cursor,
     /// Factory Droid.
@@ -132,6 +131,8 @@ pub enum Client {
     Opencode,
     /// OpenClaw coding agent configuration target.
     Openclaw,
+    /// oterm terminal UI for Ollama (`config.json`, key `mcpServers`).
+    Oterm,
     /// Pi coding agent CLI configuration target.
     Pi,
     /// Plank workspace assistant configuration target.
@@ -142,8 +143,12 @@ pub enum Client {
     Raycast,
     /// Roo Code editor extension configuration target.
     RooCode,
+    /// Atlassian Rovo Dev CLI (`~/.rovodev/mcp.json`, key `mcpServers`).
+    RovoDev,
     /// Trae IDE configuration target.
     Trae,
+    /// Trae CN IDE configuration target (`<AppSupport>/Trae CN/User/mcp.json`).
+    TraeCn,
     /// Mistral Vibe.
     Vibe,
     /// Microsoft Visual Studio (Windows `%USERPROFILE%\.mcp.json` and project `.mcp.json`).
@@ -181,7 +186,7 @@ pub enum Kind {
 
 impl Client {
     /// Every client, in the order `clients` lists them.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 46] = [
         Self::AmazonQ,
         Self::Amp,
         Self::AndroidStudio,
@@ -194,6 +199,7 @@ impl Client {
         Self::Cline,
         Self::Codex,
         Self::Copilot,
+        Self::Crush,
         Self::Cursor,
         Self::Droid,
         Self::FiveIre,
@@ -211,12 +217,15 @@ impl Client {
         Self::Omp,
         Self::Opencode,
         Self::Openclaw,
+        Self::Oterm,
         Self::Pi,
         Self::Plank,
         Self::Qwen,
         Self::Raycast,
         Self::RooCode,
+        Self::RovoDev,
         Self::Trae,
+        Self::TraeCn,
         Self::Vibe,
         Self::VisualStudio,
         Self::Vscode,
@@ -241,6 +250,7 @@ impl Client {
             Self::Cline => "cline",
             Self::Codex => "codex",
             Self::Copilot => "copilot",
+            Self::Crush => "crush",
             Self::Cursor => "cursor",
             Self::Droid => "droid",
             Self::FiveIre => "5ire",
@@ -258,12 +268,15 @@ impl Client {
             Self::Omp => "omp",
             Self::Opencode => "opencode",
             Self::Openclaw => "openclaw",
+            Self::Oterm => "oterm",
             Self::Pi => "pi",
             Self::Plank => "plank",
             Self::Qwen => "qwen",
             Self::Raycast => "raycast",
             Self::RooCode => "roo-code",
+            Self::RovoDev => "rovodev",
             Self::Trae => "trae",
+            Self::TraeCn => "trae-cn",
             Self::Vibe => "vibe",
             Self::VisualStudio => "visual-studio",
             Self::Vscode => "vscode",
@@ -283,6 +296,7 @@ impl Client {
             | Self::Cursor
             | Self::Jetbrains
             | Self::Trae
+            | Self::TraeCn
             | Self::VisualStudio
             | Self::Vscode
             | Self::VscodeInsiders
@@ -292,7 +306,7 @@ impl Client {
             Self::AugmentCode | Self::Cline | Self::Kilo | Self::RooCode => {
                 ClientCategory::Extension
             }
-            Self::Warp => ClientCategory::Terminal,
+            Self::Crush | Self::Oterm | Self::Warp => ClientCategory::Terminal,
             Self::AnythingLlm
             | Self::Chatbox
             | Self::ClaudeDesktop
@@ -318,6 +332,7 @@ impl Client {
             | Self::Pi
             | Self::Plank
             | Self::Qwen
+            | Self::RovoDev
             | Self::Vibe => ClientCategory::Cli,
         }
     }
@@ -337,6 +352,7 @@ impl Client {
             Self::Cline => "Cline",
             Self::Codex => "OpenAI Codex CLI",
             Self::Copilot => "GitHub Copilot",
+            Self::Crush => "Charmbracelet Crush",
             Self::Cursor => "Cursor",
             Self::Droid => "Factory Droid",
             Self::FiveIre => "5ire",
@@ -354,12 +370,15 @@ impl Client {
             Self::Omp => "Oh My Pi (OMP)",
             Self::Opencode => "opencode",
             Self::Openclaw => "openclaw",
+            Self::Oterm => "oterm (Ollama Terminal)",
             Self::Pi => "Pi",
             Self::Plank => "Plank",
             Self::Qwen => "Qwen Code",
             Self::Raycast => "Raycast",
             Self::RooCode => "Roo Code",
+            Self::RovoDev => "Atlassian Rovo Dev",
             Self::Trae => "Trae",
+            Self::TraeCn => "Trae CN",
             Self::Vibe => "Mistral Vibe",
             Self::VisualStudio => "Visual Studio",
             Self::Vscode => "Visual Studio Code",
@@ -382,6 +401,7 @@ impl Client {
             "factory-droid" => Some(Self::Droid),
             "augment" => Some(Self::AugmentCode),
             "roo" => Some(Self::RooCode),
+            "rovo-dev" | "acli" => Some(Self::RovoDev),
             "mistral-vibe" => Some(Self::Vibe),
             "vs" => Some(Self::VisualStudio),
             _ => None,
@@ -415,6 +435,7 @@ impl Client {
             Self::Cline => "https://github.com/cline/cline",
             Self::Codex => "https://developers.openai.com/codex/mcp",
             Self::Copilot => "https://docs.github.com/en/copilot/",
+            Self::Crush => "https://github.com/charmbracelet/crush",
             Self::Cursor => "https://cursor.com/docs/context/mcp",
             Self::Droid => "https://factory.ai/docs/droid",
             Self::FiveIre => "https://5ire.app/",
@@ -438,12 +459,17 @@ impl Client {
                 "https://opencode.ai/docs/mcp-servers/ and https://opencode.ai/docs/config/"
             }
             Self::Openclaw => "https://docs.openclaw.ai/",
+            Self::Oterm => "https://ggozad.github.io/oterm/mcp/",
             Self::Pi => "https://pi.dev",
             Self::Plank => "https://plank-agent.dev/",
             Self::Qwen => "https://qwenlm.github.io/qwen-code-docs/",
             Self::Raycast => "https://manual.raycast.com/model-context-protocol",
             Self::RooCode => "https://github.com/RooVetGit/Roo-Code",
+            Self::RovoDev => {
+                "https://support.atlassian.com/rovo/docs/work-with-mcp-in-rovo-dev-cli/"
+            }
             Self::Trae => "https://trae.ai/docs/mcp",
+            Self::TraeCn => "https://docs.trae.cn/",
             Self::Vibe => "https://docs.mistral.ai/",
             Self::VisualStudio => "https://learn.microsoft.com/en-us/visualstudio/ide/mcp-servers",
             Self::VscodeInsiders => "https://code.visualstudio.com/docs/copilot/chat/mcp-servers",
@@ -483,6 +509,7 @@ impl Client {
             Self::Hermes => "YAML, key mcp_servers",
             Self::Goose => "YAML, key extensions",
             Self::Opencode | Self::Kilo => "JSON, key mcp (type local)",
+            Self::Crush => "JSON, key mcp (type stdio)",
             Self::Openclaw => "JSON, key mcp.servers",
             Self::Copilot => "JSON, key mcpServers (type local)",
             Self::Omp => "JSON, key mcpServers (type stdio)",
@@ -519,6 +546,7 @@ impl Client {
             Self::Windsurf => &["windsurf"],
             Self::AugmentCode => &["auggie"],
             Self::Copilot => &["copilot"],
+            Self::Crush => &["crush"],
             Self::Droid => &["droid"],
             Self::GeminiCli => &["gemini"],
             Self::Hermes => &["hermes"],
@@ -527,10 +555,12 @@ impl Client {
             Self::Kiro => &["kiro-cli", "kiro"],
             Self::Omp => &["omp"],
             Self::Openclaw => &["openclaw"],
+            Self::Oterm => &["oterm"],
             Self::Pi => &["pi"],
             Self::Plank => &["plank"],
             Self::Qwen => &["qwen"],
-            Self::Trae => &["trae"],
+            Self::RovoDev => &["acli"],
+            Self::Trae | Self::TraeCn => &["trae"],
             Self::Vibe => &["vibe"],
             Self::Warp => &["warp"],
             _ => &[],
@@ -557,7 +587,7 @@ impl Client {
                 "Zed's documentation does not say that .zed/settings.json can hold context_servers"
             }
             Self::Codex => "Codex registrations use in its user config only",
-            Self::Cline | Self::RooCode => "it uses global extension settings only",
+            Self::Cline => "it uses global extension settings only",
             Self::Raycast => {
                 "Raycast stores MCP servers in a single user config (mcp-config.json), not per project"
             }
@@ -587,6 +617,10 @@ impl Client {
             Self::Opencode | Self::Kilo => Some(Layout {
                 key: "mcp",
                 kind: LayoutKind::Opencode,
+            }),
+            Self::Crush => Some(Layout {
+                key: "mcp",
+                kind: LayoutKind::Plain { typed: true },
             }),
             Self::Openclaw => Some(Layout {
                 key: "mcp.servers",
@@ -627,6 +661,7 @@ impl Client {
             Self::Openclaw => Some(".openclaw/openclaw.json"),
             Self::Pi => Some(".pi/agent/mcp.json"),
             Self::Plank => Some(".plank/.mcp.json"),
+            Self::RovoDev => Some(".rovodev/mcp.json"),
             Self::VisualStudio => Some(".mcp.json"),
             Self::Warp => Some(".warp/.mcp.json"),
             _ => None,
@@ -655,7 +690,8 @@ impl Client {
             Self::Omp => Some(".omp/mcp.json"),
             Self::Pi => Some(".pi/mcp.json"),
             Self::Plank => Some(".mcp.json"),
-            Self::Trae => Some(".trae/mcp.json"),
+            Self::RooCode => Some(".roo/mcp.json"),
+            Self::Trae | Self::TraeCn => Some(".trae/mcp.json"),
             Self::Vibe => Some(".vibe/config.toml"),
             Self::Amp => Some(".amp/settings.json"),
             Self::Jetbrains => Some(".junie/mcp/mcp.json"),
@@ -676,15 +712,24 @@ impl Client {
             return Some(join_rel(&env.home, rel));
         }
         if let Some(ext_id) = self.vscode_extension_id() {
-            return Some(
-                app_support_base(env)
-                    .join("Code")
-                    .join("User")
-                    .join("globalStorage")
-                    .join(ext_id)
-                    .join("settings")
-                    .join("cline_mcp_settings.json"),
-            );
+            let settings_dir = app_support_base(env)
+                .join("Code")
+                .join("User")
+                .join("globalStorage")
+                .join(ext_id)
+                .join("settings");
+            let file = if self == Self::RooCode {
+                let primary = settings_dir.join("mcp_settings.json");
+                let legacy = settings_dir.join("cline_mcp_settings.json");
+                if !primary.exists() && legacy.exists() {
+                    legacy
+                } else {
+                    primary
+                }
+            } else {
+                settings_dir.join("cline_mcp_settings.json")
+            };
+            return Some(file);
         }
         Some(match self {
             Self::AndroidStudio => return latest_android_studio_mcp_path(env),
@@ -693,14 +738,24 @@ impl Client {
                 .join("storage")
                 .join("plugins")
                 .join("anythingllm_mcp_servers.json"),
-            Self::Chatbox => match env.os {
-                Os::Windows => env.config_dir.join("chatbox").join("config.json"),
-                Os::Mac | Os::Linux => env.home.join(".config").join("chatbox").join("config.json"),
-            },
-            Self::FiveIre => match env.os {
-                Os::Windows => env.config_dir.join("5ire").join("mcp.json"),
-                Os::Mac | Os::Linux => env.home.join(".config").join("5ire").join("mcp.json"),
-            },
+            Self::Chatbox => app_support_base(env).join("chatbox").join("config.json"),
+            Self::Crush => {
+                if let Some(dir) = &env.crush_global_config {
+                    dir.join("crush.json")
+                } else {
+                    match env.os {
+                        Os::Windows => env.local_data_dir.join("crush").join("crush.json"),
+                        Os::Mac | Os::Linux => env
+                            .xdg_config_home
+                            .as_deref()
+                            .map_or_else(|| env.home.join(".config"), PathBuf::from)
+                            .join("crush")
+                            .join("crush.json"),
+                    }
+                }
+            }
+            Self::FiveIre => app_support_base(env).join("5ire").join("mcp.json"),
+            Self::Oterm => env.oterm_data_dir.join("config.json"),
             Self::Goose => match env.os {
                 Os::Windows => env
                     .config_dir
@@ -757,6 +812,7 @@ impl Client {
                 Os::Linux => return None,
             },
             Self::Trae => join_rel(&app_support_base(env), "Trae/User/mcp.json"),
+            Self::TraeCn => join_rel(&app_support_base(env), "Trae CN/User/mcp.json"),
             Self::Vibe => env.vibe_home.join("config.toml"),
             Self::Amp => match env.os {
                 Os::Windows => env.config_dir.join("amp").join("settings.json"),
@@ -822,6 +878,14 @@ impl Client {
             return Some(join_rel(&env.cwd, rel));
         }
         match self {
+            Self::Crush => {
+                let hidden = env.cwd.join(".crush.json");
+                if hidden.exists() {
+                    Some(hidden)
+                } else {
+                    Some(env.cwd.join("crush.json"))
+                }
+            }
             Self::Opencode => Some(json_or_jsonc_file(&env.cwd, "opencode")),
             Self::Kilo => Some(json_or_jsonc_file(&env.cwd.join(".kilo"), "kilo")),
             _ => None,
@@ -863,7 +927,14 @@ fn app_support_base(env: &Env) -> PathBuf {
 
 fn latest_android_studio_mcp_path(env: &Env) -> Option<PathBuf> {
     let google_dir = app_support_base(env).join("Google");
-    let entries = std::fs::read_dir(google_dir).ok()?;
+    let entries = match std::fs::read_dir(&google_dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(err) => {
+            tracing::debug!(path = %google_dir.display(), error = %err, "cannot scan Android Studio config dir");
+            return None;
+        }
+    };
     let mut best: Option<(String, PathBuf)> = None;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -1110,10 +1181,13 @@ pub fn parse_client_ids(requested: &[String]) -> Result<Vec<Client>, String> {
 /// # Errors
 /// Returns `Err(2)` and writes a diagnostic to `err` when `requested` is empty or contains unknown client IDs.
 pub fn parse_clients(requested: &[String], err: &mut dyn Write) -> Result<Vec<Client>, i32> {
-    parse_client_ids(requested).map_err(|msg| {
-        let _ = writeln!(err, "mcp-dock: {msg}");
-        2
-    })
+    match parse_client_ids(requested) {
+        Ok(clients) => Ok(clients),
+        Err(msg) => {
+            let _ = writeln!(err, "mcp-dock-lib-rs: {msg}");
+            Err(2)
+        }
+    }
 }
 
 /// Splits nested JSON key paths (e.g. `mcp.servers`) while keeping literal dotted keys
@@ -1164,6 +1238,7 @@ mod tests {
                 "auggie",
                 "claude",
                 "copilot",
+                "crush",
                 "cursor",
                 "droid",
                 "gemini",
@@ -1178,7 +1253,9 @@ mod tests {
                 "pi",
                 "plank",
                 "qwen",
+                "roo-code",
                 "trae",
+                "trae-cn",
                 "vibe",
                 "visual-studio",
                 "vscode",
@@ -1235,6 +1312,48 @@ mod tests {
         assert_eq!(
             Client::Zed.user_path(&linux),
             Some(PathBuf::from("/xdg/zed/settings.json"))
+        );
+        assert_eq!(
+            Client::FiveIre.user_path(&mac),
+            Some(PathBuf::from(
+                "/r/home/Library/Application Support/5ire/mcp.json"
+            ))
+        );
+        assert_eq!(
+            Client::FiveIre.user_path(&windows),
+            Some(PathBuf::from("/r/AppData/Roaming/5ire/mcp.json"))
+        );
+        assert_eq!(
+            Client::FiveIre.user_path(&linux),
+            Some(PathBuf::from("/r/home/.config/5ire/mcp.json"))
+        );
+        assert_eq!(
+            Client::RooCode.user_path(&mac),
+            Some(PathBuf::from(
+                "/r/home/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"
+            ))
+        );
+        assert_eq!(
+            Client::Crush.user_path(&windows),
+            Some(PathBuf::from("/r/AppData/Local/crush/crush.json"))
+        );
+        assert_eq!(
+            Client::Crush.user_path(&linux),
+            Some(PathBuf::from("/xdg/crush/crush.json"))
+        );
+        assert_eq!(
+            Client::Oterm.user_path(&mac),
+            Some(PathBuf::from(
+                "/r/home/Library/Application Support/oterm/config.json"
+            ))
+        );
+        assert_eq!(
+            Client::Oterm.user_path(&windows),
+            Some(PathBuf::from("/r/AppData/Roaming/oterm/config.json"))
+        );
+        assert_eq!(
+            Client::RovoDev.user_path(&mac),
+            Some(PathBuf::from("/r/home/.rovodev/mcp.json"))
         );
     }
 
@@ -1386,7 +1505,7 @@ mod tests {
         assert_eq!(
             Client::RooCode.user_path(&windows),
             Some(PathBuf::from(
-                "/r/AppData/Roaming/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+                "/r/AppData/Roaming/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json"
             ))
         );
         assert_eq!(

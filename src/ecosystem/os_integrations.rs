@@ -111,7 +111,10 @@ pub fn generate_odr_manifest(spec: &OdrManifestSpec) -> Result<String, InstallEr
     });
     serde_json::to_string_pretty(&manifest)
         .map(|s| format!("{s}\n"))
-        .map_err(|e| InstallError::ConfigRead(format!("cannot serialize ODR manifest: {e}")))
+        .map_err(|source| InstallError::External {
+            context: "cannot serialize ODR manifest".to_owned(),
+            source: Box::new(source),
+        })
 }
 
 /// Renders `odr.exe mcp add <manifest_path>` for registering a local manifest.

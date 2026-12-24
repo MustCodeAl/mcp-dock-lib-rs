@@ -163,7 +163,7 @@ pub struct WebClientSetup {
     pub title: &'static str,
     /// Whether the endpoint is local self-hosted or remote.
     pub location: ServerLocation,
-    /// Endpoint URL.
+    /// Validated `http://`, `https://`, `ws://`, or `wss://` endpoint URL without embedded credentials.
     pub endpoint_url: String,
     /// Copy-paste config snippet (YAML, JSON, TS, or URL).
     pub config_snippet: String,

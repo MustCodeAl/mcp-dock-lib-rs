@@ -9,8 +9,8 @@
 //! #     instructions: None,
 //! #     meta: None,
 //! # };
-//! let reports = mcp_dock::rust_mcp_sdk::install_detected(&server_details, ["mcp"])?;
-//! # Ok::<(), mcp_dock::InstallError>(())
+//! let reports = mcp_dock_lib_rs::rust_mcp_sdk::install_detected(&server_details, ["mcp"])?;
+//! # Ok::<(), mcp_dock_lib_rs::InstallError>(())
 //! ```
 
 use std::collections::BTreeMap;

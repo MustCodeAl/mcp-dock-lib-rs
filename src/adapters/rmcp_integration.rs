@@ -346,7 +346,10 @@ impl McpInstallerServer {
     fn resolve_env(&self) -> Result<Env, ErrorData> {
         match &self.env_override {
             Some(env) => Ok((**env).clone()),
-            None => Env::detect().map_err(|err| ErrorData::internal_error(err.to_string(), None)),
+            None => match Env::detect() {
+                Ok(env) => Ok(env),
+                Err(err) => Err(rpc_internal_error("environment detection failed", &err)),
+            },
         }
     }
 
@@ -468,12 +471,20 @@ impl McpInstallerServer {
         let env = self.resolve_env()?;
         let scope = Self::parse_scope(params.scope.as_deref())?;
         let selected = Self::select_clients(params.clients.as_deref())?;
-        let job = Job {
-            env: &env,
-            scope,
-            dry_run: true,
+        let entries = self.config.entries.clone();
+        let list: Vec<ClientStatus> = match tokio::task::spawn_blocking(move || {
+            let job = Job {
+                env: &env,
+                scope,
+                dry_run: true,
+            };
+            inspect_all(&job, &selected, &entries)
+        })
+        .await
+        {
+            Ok(list) => list,
+            Err(err) => return Err(rpc_internal_error("status task failed", &err)),
         };
-        let list: Vec<ClientStatus> = inspect_all(&job, &selected, &self.config.entries);
         let statuses = list
             .into_iter()
             .filter_map(|s| serde_json::to_value(s).ok())
@@ -522,13 +533,24 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let output = self.run_task(
-            &params.clients,
-            params.scope.as_deref(),
-            params.force.unwrap_or(false),
-            true,
-            false,
-        )?;
+        let this = self.clone();
+        let clients = params.clients;
+        let scope = params.scope;
+        let force = params.force.unwrap_or(false);
+        let output = match tokio::task::spawn_blocking(move || {
+            this.run_task(
+                &clients,
+                scope.as_deref(),
+                force,
+                /* dry_run = */ true,
+                /* remove = */ false,
+            )
+        })
+        .await
+        {
+            Ok(res) => res?,
+            Err(err) => return Err(rpc_internal_error("preview task failed", &err)),
+        };
         Ok(Json(output))
     }
 
@@ -546,13 +568,24 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let output = self.run_task(
-            &params.clients,
-            params.scope.as_deref(),
-            params.force.unwrap_or(false),
-            false,
-            false,
-        )?;
+        let this = self.clone();
+        let clients = params.clients;
+        let scope = params.scope;
+        let force = params.force.unwrap_or(false);
+        let output = match tokio::task::spawn_blocking(move || {
+            this.run_task(
+                &clients,
+                scope.as_deref(),
+                force,
+                /* dry_run = */ false,
+                /* remove = */ false,
+            )
+        })
+        .await
+        {
+            Ok(res) => res?,
+            Err(err) => return Err(rpc_internal_error("apply task failed", &err)),
+        };
         Ok(Json(output))
     }
 
@@ -570,9 +603,38 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let output = self.run_task(&params.clients, params.scope.as_deref(), false, false, true)?;
+        let this = self.clone();
+        let clients = params.clients;
+        let scope = params.scope;
+        let output = match tokio::task::spawn_blocking(move || {
+            this.run_task(
+                &clients,
+                scope.as_deref(),
+                /* force = */ false,
+                /* dry_run = */ false,
+                /* remove = */ true,
+            )
+        })
+        .await
+        {
+            Ok(res) => res?,
+            Err(err) => return Err(rpc_internal_error("remove task failed", &err)),
+        };
         Ok(Json(output))
     }
+}
+
+fn rpc_internal_error(context: &str, err: &dyn std::error::Error) -> ErrorData {
+    let mut chain = vec![err.to_string()];
+    let mut current = err.source();
+    while let Some(src) = current {
+        chain.push(src.to_string());
+        current = src.source();
+    }
+    ErrorData::internal_error(
+        format!("{context}: {err}"),
+        Some(serde_json::json!({ "error_chain": chain })),
+    )
 }
 
 #[tool_handler]
@@ -672,22 +734,20 @@ pub async fn probe_spec(
     for (k, v) in &spec.env {
         command.env(k, v);
     }
-    let transport = TokioChildProcess::new(command).map_err(|err| {
-        InstallError::ConfigRead(format!("failed spawning `{}`: {err}", spec.command))
-    })?;
+    let transport =
+        TokioChildProcess::new(command).map_err(|source| InstallError::CommandSpawn {
+            command: spec.command.clone(),
+            source,
+        })?;
     let client = tokio::time::timeout(timeout, ().serve(transport))
         .await
-        .map_err(|elapsed| {
-            InstallError::ConfigRead(format!(
-                "MCP handshake timed out for `{}`: {elapsed}",
-                spec.command
-            ))
+        .map_err(|source| InstallError::External {
+            context: format!("MCP handshake timed out for `{}`", spec.command),
+            source: Box::new(source),
         })?
-        .map_err(|err| {
-            InstallError::ConfigRead(format!(
-                "MCP handshake failed for `{}`: {err}",
-                spec.command
-            ))
+        .map_err(|source| InstallError::External {
+            context: format!("MCP handshake failed for `{}`", spec.command),
+            source: Box::new(source),
         })?;
     let info = client.peer_info();
     let server_name = info
@@ -702,14 +762,13 @@ pub async fn probe_spec(
         .unwrap_or_default();
     let listed = tokio::time::timeout(timeout, client.list_all_tools())
         .await
-        .map_err(|elapsed| {
-            InstallError::ConfigRead(format!(
-                "tools/list timed out for `{}`: {elapsed}",
-                spec.command
-            ))
+        .map_err(|source| InstallError::External {
+            context: format!("tools/list timed out for `{}`", spec.command),
+            source: Box::new(source),
         })?
-        .map_err(|err| {
-            InstallError::ConfigRead(format!("tools/list failed for `{}`: {err}", spec.command))
+        .map_err(|source| InstallError::External {
+            context: format!("tools/list failed for `{}`", spec.command),
+            source: Box::new(source),
         })?;
     let tools = listed.into_iter().map(|t| t.name.into_owned()).collect();
     if let Err(error) = client.cancel().await {
@@ -720,6 +779,129 @@ pub async fn probe_spec(
         server_name,
         server_version,
         tools,
+    })
+}
+
+/// Complete live MCP inspection report (`initialize`, `tools/list`, `resources/list`, `prompts/list`).
+#[cfg(feature = "rmcp-client")]
+#[derive(Clone, Debug, Serialize)]
+pub struct InspectionOutcome {
+    /// Entry name being inspected (empty when invoked via [`inspect_spec`]).
+    pub entry: String,
+    /// Server name reported during `initialize`.
+    pub server_name: String,
+    /// Server version reported during `initialize`.
+    pub server_version: String,
+    /// Optional server instructions advertised during `initialize`.
+    pub instructions: Option<String>,
+    /// Tool names advertised by `tools/list`.
+    pub tools: Vec<String>,
+    /// Resource URIs advertised by `resources/list` (empty if unsupported).
+    pub resources: Vec<String>,
+    /// Prompt names advertised by `prompts/list` (empty if unsupported).
+    pub prompts: Vec<String>,
+}
+
+/// Spawns `entry` over stdio, completes the MCP `initialize` handshake, and queries tools,
+/// resources, and prompts (library-level MCP Inspector).
+///
+/// # Errors
+/// Returns [`InstallError`] if spawning, handshaking, or `tools/list` fails or times out.
+#[cfg(feature = "rmcp-client")]
+pub async fn inspect_entry(
+    entry: &Entry,
+    timeout: std::time::Duration,
+) -> Result<InspectionOutcome, InstallError> {
+    let mut out = inspect_spec(&entry.spec, timeout).await?;
+    out.entry.clone_from(&entry.name);
+    Ok(out)
+}
+
+/// Spawns `spec` over stdio and inspects its advertised tools, resources, and prompts.
+///
+/// # Errors
+/// Returns [`InstallError`] if spawning, handshaking, or `tools/list` fails or times out.
+#[cfg(feature = "rmcp-client")]
+pub async fn inspect_spec(
+    spec: &LaunchSpec,
+    timeout: std::time::Duration,
+) -> Result<InspectionOutcome, InstallError> {
+    use rmcp::service::ServiceExt;
+    use rmcp::transport::TokioChildProcess;
+    use tokio::process::Command;
+
+    let mut command = Command::new(&spec.command);
+    command.args(&spec.args);
+    for (k, v) in &spec.env {
+        command.env(k, v);
+    }
+    let transport =
+        TokioChildProcess::new(command).map_err(|source| InstallError::CommandSpawn {
+            command: spec.command.clone(),
+            source,
+        })?;
+    let client = tokio::time::timeout(timeout, ().serve(transport))
+        .await
+        .map_err(|source| InstallError::External {
+            context: format!("MCP handshake timed out for `{}`", spec.command),
+            source: Box::new(source),
+        })?
+        .map_err(|source| InstallError::External {
+            context: format!("MCP handshake failed for `{}`", spec.command),
+            source: Box::new(source),
+        })?;
+    let info = client.peer_info();
+    let server_name = info
+        .as_deref()
+        .and_then(|i| i.server_info.as_ref())
+        .map(|s| s.name.clone())
+        .unwrap_or_default();
+    let server_version = info
+        .as_deref()
+        .and_then(|i| i.server_info.as_ref())
+        .map(|s| s.version.clone())
+        .unwrap_or_default();
+    let instructions = info.as_deref().and_then(|i| i.instructions.clone());
+    let tools = tokio::time::timeout(timeout, client.list_all_tools())
+        .await
+        .map_err(|source| InstallError::External {
+            context: format!("tools/list timed out for `{}`", spec.command),
+            source: Box::new(source),
+        })?
+        .map_err(|source| InstallError::External {
+            context: format!("tools/list failed for `{}`", spec.command),
+            source: Box::new(source),
+        })?
+        .into_iter()
+        .map(|t| t.name.into_owned())
+        .collect();
+    let resources = match tokio::time::timeout(timeout, client.list_all_resources()).await {
+        Ok(Ok(list)) => list.into_iter().map(|r| r.uri).collect(),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, command = %spec.command, "resources/list unavailable");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
+    };
+    let prompts = match tokio::time::timeout(timeout, client.list_all_prompts()).await {
+        Ok(Ok(list)) => list.into_iter().map(|p| p.name).collect(),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, command = %spec.command, "prompts/list unavailable");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
+    };
+    if let Err(error) = client.cancel().await {
+        tracing::debug!(%error, command = %spec.command, "MCP inspect cancel returned error");
+    }
+    Ok(InspectionOutcome {
+        entry: String::new(),
+        server_name,
+        server_version,
+        instructions,
+        tools,
+        resources,
+        prompts,
     })
 }
 

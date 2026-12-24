@@ -1,5 +1,26 @@
 # Audit, Errors, Security & Integrity
 
+## Post-install verification (`verify_install` / `install_and_verify_detected`)
+
+Verify immediately after installing that the config exists, parses cleanly, matches every expected `Entry` without drift, points to an executable command, contains no plaintext secrets, and has owner-only (`0o600`) Unix permissions:
+
+```rust
+let (reports, checks) = mcp_dock::dock("my-tool", ["mcp"]).install_and_verify_detected()?;
+assert!(checks.iter().all(|v| v.verified));
+```
+
+For live MCP protocol verification (`initialize` handshake + `list_tools`), enable `features = ["rmcp-client"]` and call `mcp_dock::rmcp::probe_entry(&entry, timeout).await?`.
+
+## Secrets management (`mcp_dock::secrets`)
+
+Keep credentials out of `mcp.json`, `config.toml`, and `config.yaml`:
+
+- `SecretRef::EnvVar { name }`: writes `${NAME}` placeholders only (`Dock::secret_env("API_KEY", &secret_ref)?`).
+- `SecretRef::Keychain { service, account }`: `store_keychain_secret` / `resolve_secret` via macOS `security` Keychain and Linux FreeDesktop `secret-tool` (stdin piped, never in `ps`), with Windows Credential Manager guidance.
+- `SecretRef::File { path }`: `write_secret_file` writes atomically with `0o600` on Unix; `resolve_secret` warns if permissions are wider than `0o600`.
+- `SecretRef::Command { program, args }`: resolves secrets from `op`, `pass`, `bw`, etc. without a shell.
+- `audit_env_secrets(&env)`: flags plaintext secrets in `env` maps (always redacted).
+
 ## Automatic problematic-install detection (`audit_all_clients`)
 
 Call `mcp_dock::audit_detected()?` (or `mcp_dock::dock_audit!()?`, or `mcp_dock::audit_all_clients(&env, &Client::ALL)`) with **no expected server list**. It automatically scans every user and project config and returns an `AuditReport` sorted from most severe to least severe:
@@ -32,7 +53,7 @@ For expected-entry validation and atomic repair, use `mcp_dock::diagnose(...)` a
 
 ## Compiler-style errors (`ErrorReport`)
 
-Every `InstallError` exposes a stable code (`MCPDOCK-E001`..`MCPDOCK-E007`), `diagnostic()`, `render_pretty()`, and `to_json()`:
+Every `InstallError` exposes a stable code (`MCPDOCK-E001`..`MCPDOCK-E009`), `diagnostic()`, `render_pretty()`, and `to_json()`:
 
 ```rust
 if let Err(err) = mcp_dock::dock("my-tool", ["mcp"]).install_detected() {

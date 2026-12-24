@@ -2,18 +2,25 @@
 //!
 //! ```no_run
 //! // Registers the currently running binary as `my-tool` across every detected client:
-//! let reports = mcp_dock::dock("my-tool", ["mcp"]).install_detected()?;
-//! # Ok::<(), mcp_dock::InstallError>(())
+//! let reports = mcp_dock_lib_rs::dock("my-tool", ["mcp"]).install_detected()?;
+//! # Ok::<(), mcp_dock_lib_rs::InstallError>(())
 //! ```
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use crate::apply::{Job, Scope, Task, perform};
 use crate::client::Client;
 use crate::entry::{Entry, LaunchSpec};
 use crate::env::{Env, registration_binary};
 use crate::error::InstallError;
+use crate::paths::{
+    ClientPaths, InstallVerification, client_config_path, client_install_info, install_to_path,
+    verify_install_all,
+};
+use crate::protocol::{InstallOptions, ServerKind, ServerTarget};
 use crate::report::ClientReport;
+use crate::secrets::SecretRef;
 use crate::snippet::render_snippet;
 use crate::status::{ClientStatus, inspect_all};
 
@@ -132,6 +139,21 @@ impl Dock {
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.env_vars.insert(key.into(), value.into());
         self
+    }
+
+    /// Registers a secret environment variable placeholder (`${VAR}`) validated from `secret`,
+    /// keeping plaintext credentials out of client config files.
+    ///
+    /// # Errors
+    /// Returns [`InstallError::ConfigRead`] if `key` or `secret` fails validation.
+    pub fn secret_env(
+        mut self,
+        key: impl AsRef<str>,
+        secret: &SecretRef,
+    ) -> Result<Self, InstallError> {
+        let (k, placeholder) = secret.env_entry(key.as_ref())?;
+        self.env_vars.insert(k, placeholder);
+        Ok(self)
     }
 
     /// Adds an extra entry to register alongside the primary server (e.g. a companion server).
@@ -285,7 +307,7 @@ impl Dock {
         Ok(clients.iter().map(|&c| perform(&job, c, &task)).collect())
     }
 
-    /// Inspects registration status across all 28 supported MCP clients without writing anything.
+    /// Inspects registration status across every supported MCP client without writing anything.
     ///
     /// # Errors
     /// Returns [`InstallError`] if host environment or executable resolution fails.
@@ -298,6 +320,119 @@ impl Dock {
             dry_run: true,
         };
         Ok(inspect_all(&job, &Client::ALL, &entries))
+    }
+
+    /// Returns the resolved config file path for `client` in this builder's configured [`Scope`].
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if the host environment cannot be inspected.
+    pub fn config_path(&self, client: Client) -> Result<Option<PathBuf>, InstallError> {
+        let env = self.resolve_env()?;
+        Ok(client_config_path(&env, client, self.scope))
+    }
+
+    /// Collects full path, backup, CLI, symlink, and permission details for `client`.
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if the host environment cannot be inspected.
+    pub fn install_info(&self, client: Client) -> Result<ClientPaths, InstallError> {
+        let env = self.resolve_env()?;
+        Ok(client_install_info(&env, client, self.scope))
+    }
+
+    /// Installs this builder's primary server into an explicit custom file path using `client`'s
+    /// schema (for VS Code named profiles, Raycast Finder-located configs, or portable configs).
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if executable resolution or validation fails.
+    pub fn install_to_path(
+        &self,
+        client: Client,
+        custom_path: &Path,
+    ) -> Result<ClientReport, InstallError> {
+        let entries = self.build_entries()?;
+        let Some(primary) = entries.first() else {
+            return Err(InstallError::ConfigRead(
+                "no MCP entries configured on Dock builder".to_owned(),
+            ));
+        };
+        let target = ServerTarget::Stdio {
+            kind: ServerKind::LocalBinary,
+            spec: primary.spec.clone(),
+        };
+        let options = InstallOptions {
+            scope: self.scope,
+            force: self.force,
+            dry_run: self.dry_run,
+            ..InstallOptions::default()
+        };
+        install_to_path(client, &primary.name, &target, custom_path, options)
+    }
+
+    /// Re-reads and verifies registrations for `clients` (config exists, parses cleanly, matches
+    /// expected entries without drift, executable resolves, no plaintext secrets, owner-only perms).
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if host environment or executable resolution fails.
+    pub fn verify_to<I>(&self, clients: I) -> Result<Vec<InstallVerification>, InstallError>
+    where
+        I: IntoIterator<Item = Client>,
+    {
+        let env = self.resolve_env()?;
+        let entries = self.build_entries()?;
+        let list: Vec<Client> = clients.into_iter().collect();
+        Ok(verify_install_all(&env, &list, self.scope, &entries))
+    }
+
+    /// Re-reads and verifies registrations for every detected client on this machine.
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if host environment or executable resolution fails.
+    pub fn verify_detected(&self) -> Result<Vec<InstallVerification>, InstallError> {
+        let env = self.resolve_env()?;
+        let entries = self.build_entries()?;
+        let clients: Vec<Client> = Client::ALL
+            .into_iter()
+            .filter(|c| c.detected(&env))
+            .collect();
+        Ok(verify_install_all(&env, &clients, self.scope, &entries))
+    }
+
+    /// Installs into `clients` and immediately runs [`Self::verify_to`] on the same target list.
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if host environment or executable resolution fails.
+    pub fn install_and_verify_to<I>(
+        &self,
+        clients: I,
+    ) -> Result<(Vec<ClientReport>, Vec<InstallVerification>), InstallError>
+    where
+        I: IntoIterator<Item = Client>,
+    {
+        let env = self.resolve_env()?;
+        let entries = self.build_entries()?;
+        let list: Vec<Client> = clients.into_iter().collect();
+        let reports = self.install_into(&env, &list)?;
+        let verifications = verify_install_all(&env, &list, self.scope, &entries);
+        Ok((reports, verifications))
+    }
+
+    /// Installs into every detected client and immediately runs post-install verification on each.
+    ///
+    /// # Errors
+    /// Returns [`InstallError`] if host environment or executable resolution fails.
+    pub fn install_and_verify_detected(
+        &self,
+    ) -> Result<(Vec<ClientReport>, Vec<InstallVerification>), InstallError> {
+        let env = self.resolve_env()?;
+        let entries = self.build_entries()?;
+        let clients: Vec<Client> = Client::ALL
+            .into_iter()
+            .filter(|c| c.detected(&env))
+            .collect();
+        let reports = self.install_into(&env, &clients)?;
+        let verifications = verify_install_all(&env, &clients, self.scope, &entries);
+        Ok((reports, verifications))
     }
 
     /// Renders a ready-to-paste configuration snippet or CLI command for `client`.
