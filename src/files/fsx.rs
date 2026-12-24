@@ -68,9 +68,22 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     temp.as_file().sync_all()?;
     if let Some(meta) = existing {
         fs::set_permissions(temp.path(), meta.permissions())?;
+    } else {
+        restrict_new_file_mode(temp.path())?;
     }
     temp.persist(&target).map_err(|e| e.error)?;
     sync_dir(&dir);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn restrict_new_file_mode(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn restrict_new_file_mode(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 

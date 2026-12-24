@@ -30,8 +30,12 @@ pub enum ClientCategory {
     Extension,
     /// Terminal / CLI coding agent (Amp, Claude Code, Codex, Copilot, Gemini CLI, OpenCode, etc.).
     Cli,
-    /// Desktop app or launcher (Claude Desktop, Raycast, Warp).
+    /// Terminal emulator with native MCP config (Warp).
+    Terminal,
+    /// Desktop app or launcher (AnythingLLM, Chatbox, Claude Desktop, 5ire, Jan, LM Studio, Raycast).
     App,
+    /// Operating system native MCP registry or integration surface.
+    Os,
 }
 
 impl ClientCategory {
@@ -44,11 +48,13 @@ impl ClientCategory {
             Self::Editor => "editor",
             Self::Extension => "extension",
             Self::Cli => "cli",
+            Self::Terminal => "terminal",
             Self::App => "app",
+            Self::Os => "os",
         }
     }
 
-    /// Parses a category name (`ide`, `neovim`, `nvim`, `editor`, `extension`, `cli`, `app`).
+    /// Parses a category name (`ide`, `neovim`, `nvim`, `editor`, `extension`, `cli`, `terminal`, `app`, `os`).
     #[must_use]
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw {
@@ -57,7 +63,9 @@ impl ClientCategory {
             "editor" => Some(Self::Editor),
             "extension" => Some(Self::Extension),
             "cli" => Some(Self::Cli),
+            "terminal" => Some(Self::Terminal),
             "app" => Some(Self::App),
+            "os" => Some(Self::Os),
             _ => None,
         }
     }
@@ -66,12 +74,20 @@ impl ClientCategory {
 /// A client `mcp-dock` can register with.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Client {
+    /// Amazon Q Developer CLI / IDE (`~/.aws/amazonq/mcp.json`, `.amazonq/mcp.json`).
+    AmazonQ,
     /// Sourcegraph Amp CLI (`amp.mcpServers`).
     Amp,
+    /// Android Studio built-in AI MCP settings (`Google/AndroidStudio<version>/mcp.json`).
+    AndroidStudio,
     /// Google Antigravity (App, IDE, CLI, and IDE extensions) configuration target.
     Antigravity,
+    /// AnythingLLM Desktop (`storage/plugins/anythingllm_mcp_servers.json`).
+    AnythingLlm,
     /// AugmentCode editor extension configuration target.
     AugmentCode,
+    /// Chatbox desktop client (`config.json`).
+    Chatbox,
     /// Claude Code, through its `claude mcp` commands.
     ClaudeCode,
     /// The Claude desktop app.
@@ -86,8 +102,12 @@ pub enum Client {
     Cursor,
     /// Factory Droid.
     Droid,
+    /// 5ire desktop AI client (`mcp.json`).
+    FiveIre,
     /// Google Gemini terminal client configuration target.
     GeminiCli,
+    /// Block Goose AI agent CLI (`config.yaml`, `extensions:` mapping).
+    Goose,
     /// Grok Build.
     Grok,
     /// Hermes coding agent configuration target.
@@ -126,15 +146,17 @@ pub enum Client {
     Trae,
     /// Mistral Vibe.
     Vibe,
+    /// Microsoft Visual Studio (Windows `%USERPROFILE%\.mcp.json` and project `.mcp.json`).
+    VisualStudio,
     /// Visual Studio Code.
     Vscode,
     /// Visual Studio Code Insiders configuration target.
     VscodeInsiders,
     /// Warp terminal.
     Warp,
-    /// Zed code editor configuration target.
     /// Windsurf / Devin IDE (`mcp_config.json`).
     Windsurf,
+    /// Zed code editor configuration target.
     Zed,
 }
 
@@ -151,16 +173,22 @@ pub enum Kind {
     Toml,
     /// A TOML file of `[[mcp_servers]]` array of tables, written directly.
     TomlArray,
-    /// A YAML file with a top-level `mcp_servers:` mapping.
+    /// A YAML file with a top-level `mcp_servers:` mapping (Hermes).
     Yaml,
+    /// A YAML file with a top-level `extensions:` mapping (Block Goose).
+    GooseYaml,
 }
 
 impl Client {
     /// Every client, in the order `clients` lists them.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 42] = [
+        Self::AmazonQ,
         Self::Amp,
+        Self::AndroidStudio,
         Self::Antigravity,
+        Self::AnythingLlm,
         Self::AugmentCode,
+        Self::Chatbox,
         Self::ClaudeCode,
         Self::ClaudeDesktop,
         Self::Cline,
@@ -168,7 +196,9 @@ impl Client {
         Self::Copilot,
         Self::Cursor,
         Self::Droid,
+        Self::FiveIre,
         Self::GeminiCli,
+        Self::Goose,
         Self::Grok,
         Self::Hermes,
         Self::Jan,
@@ -188,6 +218,7 @@ impl Client {
         Self::RooCode,
         Self::Trae,
         Self::Vibe,
+        Self::VisualStudio,
         Self::Vscode,
         Self::VscodeInsiders,
         Self::Warp,
@@ -198,9 +229,13 @@ impl Client {
     /// The name used on the command line.
     pub const fn id(self) -> &'static str {
         match self {
+            Self::AmazonQ => "amazon-q",
             Self::Amp => "amp",
+            Self::AndroidStudio => "android-studio",
             Self::Antigravity => "antigravity",
+            Self::AnythingLlm => "anythingllm",
             Self::AugmentCode => "auggie",
+            Self::Chatbox => "chatbox",
             Self::ClaudeCode => "claude",
             Self::ClaudeDesktop => "claude-desktop",
             Self::Cline => "cline",
@@ -208,7 +243,9 @@ impl Client {
             Self::Copilot => "copilot",
             Self::Cursor => "cursor",
             Self::Droid => "droid",
+            Self::FiveIre => "5ire",
             Self::GeminiCli => "gemini",
+            Self::Goose => "goose",
             Self::Grok => "grok",
             Self::Hermes => "hermes",
             Self::Jan => "jan",
@@ -228,6 +265,7 @@ impl Client {
             Self::RooCode => "roo-code",
             Self::Trae => "trae",
             Self::Vibe => "vibe",
+            Self::VisualStudio => "visual-studio",
             Self::Vscode => "vscode",
             Self::VscodeInsiders => "vscode-insiders",
             Self::Warp => "warp",
@@ -236,14 +274,16 @@ impl Client {
         }
     }
 
-    /// Broad client category (`ide`, `neovim`, `editor`, `extension`, `cli`, or `app`).
+    /// Broad client category (`ide`, `neovim`, `editor`, `extension`, `cli`, `terminal`, `app`, or `os`).
     #[must_use]
     pub const fn category(self) -> ClientCategory {
         match self {
-            Self::Antigravity
+            Self::AndroidStudio
+            | Self::Antigravity
             | Self::Cursor
             | Self::Jetbrains
             | Self::Trae
+            | Self::VisualStudio
             | Self::Vscode
             | Self::VscodeInsiders
             | Self::Windsurf => ClientCategory::Ide,
@@ -252,15 +292,22 @@ impl Client {
             Self::AugmentCode | Self::Cline | Self::Kilo | Self::RooCode => {
                 ClientCategory::Extension
             }
-            Self::ClaudeDesktop | Self::Jan | Self::LmStudio | Self::Raycast | Self::Warp => {
-                ClientCategory::App
-            }
-            Self::Amp
+            Self::Warp => ClientCategory::Terminal,
+            Self::AnythingLlm
+            | Self::Chatbox
+            | Self::ClaudeDesktop
+            | Self::FiveIre
+            | Self::Jan
+            | Self::LmStudio
+            | Self::Raycast => ClientCategory::App,
+            Self::AmazonQ
+            | Self::Amp
             | Self::ClaudeCode
             | Self::Codex
             | Self::Copilot
             | Self::Droid
             | Self::GeminiCli
+            | Self::Goose
             | Self::Grok
             | Self::Hermes
             | Self::Kimi
@@ -278,9 +325,13 @@ impl Client {
     /// The name people know it by.
     pub const fn title(self) -> &'static str {
         match self {
+            Self::AmazonQ => "Amazon Q Developer",
             Self::Amp => "Amp",
-            Self::Antigravity => "Antigravity",
+            Self::AndroidStudio => "Android Studio",
+            Self::Antigravity => "Google Antigravity",
+            Self::AnythingLlm => "AnythingLLM Desktop",
             Self::AugmentCode => "AugmentCode",
+            Self::Chatbox => "Chatbox",
             Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude Desktop",
             Self::Cline => "Cline",
@@ -288,7 +339,9 @@ impl Client {
             Self::Copilot => "GitHub Copilot",
             Self::Cursor => "Cursor",
             Self::Droid => "Factory Droid",
+            Self::FiveIre => "5ire",
             Self::GeminiCli => "Gemini CLI",
+            Self::Goose => "Block Goose",
             Self::Grok => "Grok Build",
             Self::Hermes => "Hermes",
             Self::Jan => "Jan",
@@ -308,6 +361,7 @@ impl Client {
             Self::RooCode => "Roo Code",
             Self::Trae => "Trae",
             Self::Vibe => "Mistral Vibe",
+            Self::VisualStudio => "Visual Studio",
             Self::Vscode => "Visual Studio Code",
             Self::VscodeInsiders => "Visual Studio Code Insiders",
             Self::Warp => "Warp",
@@ -319,6 +373,9 @@ impl Client {
     /// The client called `id`, if there is one.
     pub fn from_id(id: &str) -> Option<Self> {
         let aliased = match id {
+            "amazonq" | "q" => Some(Self::AmazonQ),
+            "agy" | "google-antigravity" => Some(Self::Antigravity),
+            "anything-llm" => Some(Self::AnythingLlm),
             "claude-code" => Some(Self::ClaudeCode),
             "gemini-cli" => Some(Self::GeminiCli),
             "github-copilot" => Some(Self::Copilot),
@@ -326,6 +383,7 @@ impl Client {
             "augment" => Some(Self::AugmentCode),
             "roo" => Some(Self::RooCode),
             "mistral-vibe" => Some(Self::Vibe),
+            "vs" => Some(Self::VisualStudio),
             _ => None,
         };
         aliased.or_else(|| Self::ALL.into_iter().find(|client| client.id() == id))
@@ -343,9 +401,15 @@ impl Client {
     /// The pages this client's paths and format were checked against.
     pub const fn docs(self) -> &'static str {
         match self {
+            Self::AmazonQ => {
+                "https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/command-line-mcp.html"
+            }
             Self::Amp => "https://ampcode.com/manual#mcp",
+            Self::AndroidStudio => "https://developer.android.com/studio/gemini/configure-mcp",
             Self::Antigravity => "https://antigravity.google/docs/mcp",
+            Self::AnythingLlm => "https://docs.anythingllm.com/mcp-compatibility/overview",
             Self::AugmentCode => "https://docs.augmentcode.com/",
+            Self::Chatbox => "https://chatboxai.app/en/help-center/mcp",
             Self::ClaudeCode => "https://code.claude.com/docs/en/mcp",
             Self::ClaudeDesktop => "https://modelcontextprotocol.io/quickstart/user",
             Self::Cline => "https://github.com/cline/cline",
@@ -353,9 +417,11 @@ impl Client {
             Self::Copilot => "https://docs.github.com/en/copilot/",
             Self::Cursor => "https://cursor.com/docs/context/mcp",
             Self::Droid => "https://factory.ai/docs/droid",
+            Self::FiveIre => "https://5ire.app/",
             Self::GeminiCli => {
                 "https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"
             }
+            Self::Goose => "https://block.github.io/goose/docs/getting-started/using-extensions/",
             Self::Grok => {
                 "https://docs.x.ai/build/features/mcp-servers and https://docs.x.ai/build/settings"
             }
@@ -379,6 +445,7 @@ impl Client {
             Self::RooCode => "https://github.com/RooVetGit/Roo-Code",
             Self::Trae => "https://trae.ai/docs/mcp",
             Self::Vibe => "https://docs.mistral.ai/",
+            Self::VisualStudio => "https://learn.microsoft.com/en-us/visualstudio/ide/mcp-servers",
             Self::VscodeInsiders => "https://code.visualstudio.com/docs/copilot/chat/mcp-servers",
             Self::Vscode => {
                 "https://code.visualstudio.com/docs/copilot/customization/mcp-servers and \
@@ -401,6 +468,7 @@ impl Client {
             Self::Grok => Kind::Toml,
             Self::Vibe => Kind::TomlArray,
             Self::Hermes => Kind::Yaml,
+            Self::Goose => Kind::GooseYaml,
             _ => Kind::Json,
         }
     }
@@ -413,12 +481,15 @@ impl Client {
             Self::Grok => "config.toml (table mcp_servers)",
             Self::Vibe => "config.toml ([[mcp_servers]] array)",
             Self::Hermes => "YAML, key mcp_servers",
+            Self::Goose => "YAML, key extensions",
             Self::Opencode | Self::Kilo => "JSON, key mcp (type local)",
             Self::Openclaw => "JSON, key mcp.servers",
             Self::Copilot => "JSON, key mcpServers (type local)",
             Self::Omp => "JSON, key mcpServers (type stdio)",
             Self::Amp => "JSON, key amp.mcpServers",
-            Self::Vscode | Self::VscodeInsiders => "JSON, key servers (type stdio)",
+            Self::VisualStudio | Self::Vscode | Self::VscodeInsiders => {
+                "JSON, key servers (type stdio)"
+            }
             Self::Zed => "JSON, key context_servers",
             _ => "JSON, key mcpServers",
         }
@@ -427,9 +498,11 @@ impl Client {
     /// The program names that may be on `PATH` for this client.
     pub const fn programs(self) -> &'static [&'static str] {
         match self {
+            Self::AmazonQ => &["q"],
             Self::Antigravity => &["agy"],
             Self::ClaudeCode => &["claude"],
             Self::Codex => &["codex"],
+            Self::Goose => &["goose"],
             Self::Grok => &["grok"],
             Self::Amp => &["amp"],
             Self::Jetbrains => &[
@@ -503,7 +576,7 @@ impl Client {
                 key: "amp.mcpServers",
                 kind: LayoutKind::Plain { typed: false },
             }),
-            Self::Vscode | Self::VscodeInsiders => Some(Layout {
+            Self::VisualStudio | Self::Vscode | Self::VscodeInsiders => Some(Layout {
                 key: "servers",
                 kind: LayoutKind::Plain { typed: true },
             }),
@@ -523,7 +596,7 @@ impl Client {
                 key: "mcpServers",
                 kind: LayoutKind::Copilot,
             }),
-            Self::Codex | Self::Grok | Self::Vibe | Self::Hermes => None,
+            Self::Codex | Self::Grok | Self::Vibe | Self::Hermes | Self::Goose => None,
             _ => Some(Layout {
                 key: "mcpServers",
                 kind: LayoutKind::Plain { typed: false },
@@ -546,6 +619,7 @@ impl Client {
     /// Clients with a fixed relative path under `$HOME` that differs from their project path.
     const fn home_user_path(self) -> Option<&'static str> {
         match self {
+            Self::AmazonQ => Some(".aws/amazonq/mcp.json"),
             Self::Antigravity => Some(".gemini/config/mcp_config.json"),
             Self::ClaudeCode => Some(".claude.json"),
             Self::Hermes => Some(".hermes/config.yaml"),
@@ -553,6 +627,7 @@ impl Client {
             Self::Openclaw => Some(".openclaw/openclaw.json"),
             Self::Pi => Some(".pi/agent/mcp.json"),
             Self::Plank => Some(".plank/.mcp.json"),
+            Self::VisualStudio => Some(".mcp.json"),
             Self::Warp => Some(".warp/.mcp.json"),
             _ => None,
         }
@@ -570,6 +645,7 @@ impl Client {
     /// Project paths (relative to `env.cwd`) that differ from dot-folder clients.
     const fn project_rel_path(self) -> Option<&'static str> {
         match self {
+            Self::AmazonQ => Some(".amazonq/mcp.json"),
             Self::Antigravity => Some(".agents/mcp_config.json"),
             Self::ClaudeCode => Some(".mcp.json"),
             Self::Copilot => Some(".mcp.json"),
@@ -584,6 +660,7 @@ impl Client {
             Self::Amp => Some(".amp/settings.json"),
             Self::Jetbrains => Some(".junie/mcp/mcp.json"),
             Self::McphubNvim => Some(".mcphub/servers.json"),
+            Self::VisualStudio => Some(".mcp.json"),
             Self::Vscode | Self::VscodeInsiders => Some(".vscode/mcp.json"),
             Self::Warp => Some(".warp/.mcp.json"),
             _ => None,
@@ -610,6 +687,29 @@ impl Client {
             );
         }
         Some(match self {
+            Self::AndroidStudio => return latest_android_studio_mcp_path(env),
+            Self::AnythingLlm => app_support_base(env)
+                .join("anythingllm-desktop")
+                .join("storage")
+                .join("plugins")
+                .join("anythingllm_mcp_servers.json"),
+            Self::Chatbox => match env.os {
+                Os::Windows => env.config_dir.join("chatbox").join("config.json"),
+                Os::Mac | Os::Linux => env.home.join(".config").join("chatbox").join("config.json"),
+            },
+            Self::FiveIre => match env.os {
+                Os::Windows => env.config_dir.join("5ire").join("mcp.json"),
+                Os::Mac | Os::Linux => env.home.join(".config").join("5ire").join("mcp.json"),
+            },
+            Self::Goose => match env.os {
+                Os::Windows => env
+                    .config_dir
+                    .join("Block")
+                    .join("goose")
+                    .join("config")
+                    .join("config.yaml"),
+                Os::Mac | Os::Linux => env.home.join(".config").join("goose").join("config.yaml"),
+            },
             // Documented for macOS and Windows only; Linux builds are not covered.
             Self::ClaudeDesktop => match env.os {
                 Os::Mac | Os::Windows => env
@@ -759,6 +859,25 @@ fn app_support_base(env: &Env) -> PathBuf {
         Os::Windows => env.config_dir.clone(),
         Os::Linux => env.home.join(".config"),
     }
+}
+
+fn latest_android_studio_mcp_path(env: &Env) -> Option<PathBuf> {
+    let google_dir = app_support_base(env).join("Google");
+    let entries = std::fs::read_dir(google_dir).ok()?;
+    let mut best: Option<(String, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("AndroidStudio") && entry.path().is_dir() {
+            let candidate = entry.path().join("mcp.json");
+            if best
+                .as_ref()
+                .is_none_or(|(prev, _)| name.as_str() > prev.as_str())
+            {
+                best = Some((name, candidate));
+            }
+        }
+    }
+    best.map(|(_, path)| path)
 }
 
 /// Whether a folder of `file` that belongs to this client, and not to every
@@ -1039,6 +1158,7 @@ mod tests {
         assert_eq!(
             with,
             [
+                "amazon-q",
                 "amp",
                 "antigravity",
                 "auggie",
@@ -1060,6 +1180,7 @@ mod tests {
                 "qwen",
                 "trae",
                 "vibe",
+                "visual-studio",
                 "vscode",
                 "vscode-insiders",
                 "warp",
@@ -1285,8 +1406,11 @@ mod tests {
         for os in [Os::Mac, Os::Windows, Os::Linux] {
             let env = Env::rooted(root, os);
             for client in Client::ALL {
-                let expected_some =
-                    !(matches!(client, Client::ClaudeDesktop | Client::Raycast) && os == Os::Linux);
+                let expected_some = match client {
+                    Client::ClaudeDesktop | Client::Raycast => os != Os::Linux,
+                    Client::AndroidStudio => false,
+                    _ => true,
+                };
                 assert_eq!(
                     client.user_path(&env).is_some(),
                     expected_some,
@@ -1336,6 +1460,7 @@ mod tests {
         assert_eq!(Client::Zed.category(), ClientCategory::Editor);
         assert_eq!(Client::Amp.category(), ClientCategory::Cli);
         assert_eq!(Client::Raycast.category(), ClientCategory::App);
+        assert_eq!(Client::Warp.category(), ClientCategory::Terminal);
         assert_eq!(Client::Jan.category(), ClientCategory::App);
         assert_eq!(Client::LmStudio.category(), ClientCategory::App);
         assert_eq!(Client::Cline.category(), ClientCategory::Extension);
@@ -1363,6 +1488,35 @@ mod tests {
         assert_eq!(
             Client::LmStudio.user_path(&mac),
             Some(PathBuf::from("/r/home/.lmstudio/mcp.json"))
+        );
+        assert_eq!(Client::Goose.category(), ClientCategory::Cli);
+        assert_eq!(Client::Goose.kind(), Kind::GooseYaml);
+        assert_eq!(
+            Client::Goose.user_path(&mac),
+            Some(PathBuf::from("/r/home/.config/goose/config.yaml"))
+        );
+        assert_eq!(
+            Client::AmazonQ.user_path(&mac),
+            Some(PathBuf::from("/r/home/.aws/amazonq/mcp.json"))
+        );
+        assert_eq!(Client::VisualStudio.category(), ClientCategory::Ide);
+        assert_eq!(Client::AnythingLlm.category(), ClientCategory::App);
+        assert_eq!(Client::FiveIre.category(), ClientCategory::App);
+        assert_eq!(Client::Chatbox.category(), ClientCategory::App);
+        assert_eq!(Client::from_id("agy"), Some(Client::Antigravity));
+    }
+
+    #[test]
+    fn discovers_latest_android_studio_version_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut env = Env::rooted(dir.path(), Os::Mac);
+        let base = env.home.join("Library/Application Support/Google");
+        std::fs::create_dir_all(base.join("AndroidStudio2024.3")).expect("old");
+        std::fs::create_dir_all(base.join("AndroidStudio2025.2")).expect("new");
+        env.config_dir = env.home.join("Library/Application Support");
+        assert_eq!(
+            Client::AndroidStudio.user_path(&env),
+            Some(base.join("AndroidStudio2025.2/mcp.json"))
         );
     }
 }

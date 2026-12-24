@@ -342,7 +342,7 @@ impl ServerTarget {
         }
     }
 
-    /// Renders a copy-paste JSON object entry for remote HTTP/SSE protocols.
+    /// Renders a copy-paste JSON object entry for remote HTTP/SSE/WS protocols.
     #[must_use]
     pub fn to_remote_json(&self) -> Option<Value> {
         let (transport, url, headers) = match self {
@@ -354,6 +354,26 @@ impl ServerTarget {
         let mut obj = Map::new();
         obj.insert("type".to_owned(), json!(transport));
         obj.insert("url".to_owned(), json!(url));
+        if !headers.is_empty() {
+            obj.insert("headers".to_owned(), json!(headers));
+        }
+        Some(Value::Object(obj))
+    }
+
+    /// Renders a client-aware remote JSON entry (e.g. `serverUrl` for Google Antigravity).
+    #[must_use]
+    pub fn to_remote_json_for(&self, client: Client) -> Option<Value> {
+        if client != Client::Antigravity {
+            return self.to_remote_json();
+        }
+        let (url, headers) = match self {
+            Self::StreamableHttp { url, headers }
+            | Self::Sse { url, headers }
+            | Self::WebSocket { url, headers } => (url, headers),
+            Self::Stdio { .. } | Self::Docker { .. } => return None,
+        };
+        let mut obj = Map::new();
+        obj.insert("serverUrl".to_owned(), json!(url));
         if !headers.is_empty() {
             obj.insert("headers".to_owned(), json!(headers));
         }
@@ -407,10 +427,15 @@ impl ServerTarget {
                     Kind::Yaml => {
                         format!("mcp_servers:\n  {name}:\n    url: \"{url}\"\n")
                     }
+                    Kind::GooseYaml => {
+                        format!(
+                            "extensions:\n  {name}:\n    name: \"{name}\"\n    enabled: true\n    type: streamable_http\n    uri: \"{url}\"\n"
+                        )
+                    }
                     Kind::Json => {
                         let key = client.layout().map_or("mcpServers", |l| l.key);
                         let payload = self
-                            .to_remote_json()
+                            .to_remote_json_for(client)
                             .unwrap_or_else(|| json!({ "url": url }));
                         let mut root = Map::new();
                         let mut servers = Map::new();
@@ -455,6 +480,24 @@ pub fn install_target(
         force,
         dry_run,
     } = options;
+    crate::security::validate_safe_name(name)?;
+    let mut insecure_remote_warning = None;
+    match target {
+        ServerTarget::StreamableHttp { url, headers }
+        | ServerTarget::Sse { url, headers }
+        | ServerTarget::WebSocket { url, headers } => {
+            crate::security::validate_endpoint_url(url)?;
+            for (k, v) in headers {
+                crate::security::validate_header(k, v)?;
+            }
+            if crate::security::is_insecure_remote_url(url) {
+                insecure_remote_warning = Some(format!(
+                    "security warning: `{url}` uses cleartext transport for a non-loopback host; prefer https:// or wss://"
+                ));
+            }
+        }
+        ServerTarget::Stdio { .. } | ServerTarget::Docker { .. } => {}
+    }
     if method == InstallMethod::Snippet {
         let mut report = ClientReport::new(client);
         report.preview.push(Preview::Snippet {
@@ -564,6 +607,9 @@ pub fn install_target(
                     return Ok(report);
                 }
                 write_remote_json(&path, layout.key, name, remote_val, force, &mut report)?;
+                if let Some(w) = insecure_remote_warning {
+                    report.warnings.push(w);
+                }
                 return Ok(report);
             }
             report.problem = Some(Problem::Refused {

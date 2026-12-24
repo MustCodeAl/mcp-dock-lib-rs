@@ -121,7 +121,8 @@ pub fn perform(job: &Job<'_>, client: Client, task: &Task<'_>) -> ClientReport {
         Kind::Codex => codex(job, &path, task, &mut report),
         Kind::Toml => write_toml(job, &path, task, &mut report),
         Kind::TomlArray => write_toml_array(job, &path, task, &mut report),
-        Kind::Yaml => write_yaml(job, &path, task, &mut report),
+        Kind::Yaml => write_yaml(job, &path, task, &mut report, yamlfile::YamlSchema::Hermes),
+        Kind::GooseYaml => write_yaml(job, &path, task, &mut report, yamlfile::YamlSchema::Goose),
     }
     report
 }
@@ -150,6 +151,7 @@ pub fn registered(env: &Env, client: Client, scope: Scope) -> Result<Existing, I
         Kind::Codex | Kind::Toml => tomlfile::read_existing(&path),
         Kind::TomlArray => tomlfile::read_existing_array(&path),
         Kind::Yaml => yamlfile::read_existing(&path),
+        Kind::GooseYaml => yamlfile::read_existing_with(&path, yamlfile::YamlSchema::Goose),
     }
 }
 
@@ -443,10 +445,16 @@ fn write_toml_array(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut Cl
     }
 }
 
-/// Writes `mcp_servers:` YAML entries into `path` (Hermes).
-fn write_yaml(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
+/// Writes YAML entries (`mcp_servers:` for Hermes, `extensions:` for Goose) into `path`.
+fn write_yaml(
+    job: &Job<'_>,
+    path: &Path,
+    task: &Task<'_>,
+    report: &mut ClientReport,
+    schema: yamlfile::YamlSchema,
+) {
     let ops = toml_ops(task);
-    match yamlfile::apply(path, &ops, job.dry_run) {
+    match yamlfile::apply_with(path, &ops, job.dry_run, schema) {
         Ok(applied) => {
             report.entries = applied.reports;
             report.preview = applied.preview;

@@ -200,18 +200,34 @@ impl EventSink for JsonlFileSink {
     fn record(&self, event: &DockEvent) {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
+            && let Err(error) = fs::create_dir_all(parent)
         {
-            let _ = fs::create_dir_all(parent);
-        }
-        let Ok(line) = serde_json::to_string(event) else {
+            tracing::warn!(%error, path = %parent.display(), "cannot create mcp-dock log directory");
             return;
+        }
+        let line = match serde_json::to_string(event) {
+            Ok(line) => line,
+            Err(error) => {
+                tracing::warn!(%error, "cannot serialize mcp-dock audit event");
+                return;
+            }
         };
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
         {
-            let _ = writeln!(file, "{line}");
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&self.path) {
+            Ok(mut file) => {
+                if let Err(error) = writeln!(file, "{line}") {
+                    tracing::warn!(%error, path = %self.path.display(), "cannot append mcp-dock audit log");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, path = %self.path.display(), "cannot open mcp-dock audit log");
+            }
         }
     }
 }

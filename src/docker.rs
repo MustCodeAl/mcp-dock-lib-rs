@@ -237,8 +237,7 @@ fn yaml_scalar(value: &str) -> String {
     if safe_plain {
         value.to_owned()
     } else {
-        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("\"{escaped}\"")
+        crate::security::escape_quoted_scalar(value)
     }
 }
 

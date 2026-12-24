@@ -44,6 +44,15 @@ pub fn detected_clients() -> Result<Vec<Client>, InstallError> {
         .collect())
 }
 
+/// Runs [`crate::doctor::audit_all_clients`] against every supported client on the current host.
+///
+/// # Errors
+/// Returns [`InstallError`] if the host environment cannot be inspected.
+pub fn audit_detected() -> Result<crate::doctor::AuditReport, InstallError> {
+    let env = Env::detect()?;
+    Ok(crate::doctor::audit_all_clients(&env, &Client::ALL))
+}
+
 /// Starts a [`Dock`] targeting the currently running executable (preserving Homebrew symlinks)
 /// under `name` with `args`.
 #[must_use]

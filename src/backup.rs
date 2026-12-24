@@ -62,6 +62,12 @@ pub fn backup_config(
         }
         BackupPolicy::Skip => return Ok(None),
     };
+    if fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(InstallError::ConfigRead(format!(
+            "refusing to write backup through symlink {}",
+            dest.display()
+        )));
+    }
     fs::copy(config_path, &dest).map_err(|err| {
         InstallError::ConfigRead(format!(
             "cannot back up {} to {}: {err}",
@@ -81,6 +87,12 @@ pub fn restore_backup(config_path: &Path) -> Result<bool, InstallError> {
     let src = backup_path(config_path);
     if !src.exists() {
         return Ok(false);
+    }
+    if fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(InstallError::ConfigRead(format!(
+            "refusing to restore backup from symlink {}",
+            src.display()
+        )));
     }
     fs::copy(&src, config_path).map_err(|err| {
         InstallError::ConfigRead(format!(

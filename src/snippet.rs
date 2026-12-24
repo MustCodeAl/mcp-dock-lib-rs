@@ -28,6 +28,7 @@ pub fn render_snippet(client: Client, entries: &[Entry]) -> String {
         Kind::Toml => render_toml_table_snippet(&refs),
         Kind::TomlArray => render_toml_array_snippet(&refs),
         Kind::Yaml => render_yaml_snippet(&refs),
+        Kind::GooseYaml => crate::yamlfile::snippet_with(&refs, crate::yamlfile::YamlSchema::Goose),
     }
 }
 
@@ -72,8 +73,7 @@ fn render_codex_cli_snippet(entries: &[&Entry]) -> String {
 }
 
 fn toml_string(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+    crate::security::escape_quoted_scalar(value)
 }
 
 fn toml_key(key: &str) -> String {
@@ -153,8 +153,7 @@ fn render_toml_array_snippet(entries: &[&Entry]) -> String {
 }
 
 fn yaml_quote(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
-    format!("\"{escaped}\"")
+    crate::security::escape_quoted_scalar(value)
 }
 
 fn render_yaml_snippet(entries: &[&Entry]) -> String {

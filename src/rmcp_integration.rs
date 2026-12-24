@@ -430,7 +430,7 @@ impl McpInstallerServer {
         if let Some(cat_raw) = params.category.as_deref() {
             let cat = crate::client::ClientCategory::from_id(cat_raw).ok_or_else(|| {
                 ErrorData::invalid_params(
-                    format!("unknown category `{cat_raw}`; expected ide, neovim, editor, extension, cli, or app"),
+                    format!("unknown category `{cat_raw}`; expected ide, neovim, editor, extension, cli, terminal, or app"),
                     None,
                 )
             })?;
@@ -597,6 +597,7 @@ fn kind_label(kind: Kind) -> &'static str {
         Kind::Toml => "toml",
         Kind::TomlArray => "toml-array",
         Kind::Yaml => "yaml",
+        Kind::GooseYaml => "goose-yaml",
     }
 }
 
@@ -676,8 +677,11 @@ pub async fn probe_spec(
     })?;
     let client = tokio::time::timeout(timeout, ().serve(transport))
         .await
-        .map_err(|_| {
-            InstallError::ConfigRead(format!("MCP handshake timed out for `{}`", spec.command))
+        .map_err(|elapsed| {
+            InstallError::ConfigRead(format!(
+                "MCP handshake timed out for `{}`: {elapsed}",
+                spec.command
+            ))
         })?
         .map_err(|err| {
             InstallError::ConfigRead(format!(
@@ -698,14 +702,19 @@ pub async fn probe_spec(
         .unwrap_or_default();
     let listed = tokio::time::timeout(timeout, client.list_all_tools())
         .await
-        .map_err(|_| {
-            InstallError::ConfigRead(format!("tools/list timed out for `{}`", spec.command))
+        .map_err(|elapsed| {
+            InstallError::ConfigRead(format!(
+                "tools/list timed out for `{}`: {elapsed}",
+                spec.command
+            ))
         })?
         .map_err(|err| {
             InstallError::ConfigRead(format!("tools/list failed for `{}`: {err}", spec.command))
         })?;
     let tools = listed.into_iter().map(|t| t.name.into_owned()).collect();
-    let _ = client.cancel().await;
+    if let Err(error) = client.cancel().await {
+        tracing::debug!(%error, command = %spec.command, "MCP probe cancel returned error during shutdown");
+    }
     Ok(ProbeOutcome {
         entry: String::new(),
         server_name,

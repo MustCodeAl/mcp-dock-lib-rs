@@ -84,13 +84,10 @@ pub fn generate_plugin_bundle(
             PluginTarget::Cursor,
             PluginTarget::Codex,
         ],
-        single => std::slice::from_ref(match single {
-            PluginTarget::Antigravity => &PluginTarget::Antigravity,
-            PluginTarget::ClaudeCode => &PluginTarget::ClaudeCode,
-            PluginTarget::Cursor => &PluginTarget::Cursor,
-            PluginTarget::Codex => &PluginTarget::Codex,
-            PluginTarget::All => unreachable!(),
-        }),
+        PluginTarget::Antigravity => &[PluginTarget::Antigravity],
+        PluginTarget::ClaudeCode => &[PluginTarget::ClaudeCode],
+        PluginTarget::Cursor => &[PluginTarget::Cursor],
+        PluginTarget::Codex => &[PluginTarget::Codex],
     };
 
     for &eco in targets {

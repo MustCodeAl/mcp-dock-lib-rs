@@ -1,9 +1,5 @@
-//! Editing Hermes's `config.yaml` without external YAML dependencies, keeping comments,
-//! key order, and unrelated top-level sections intact.
-//!
-//! The format follows Hermes's MCP documentation
-//! (<https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp/>):
-//! top-level `mcp_servers:` mapping with `command`, `args`, and optional `env`.
+//! Editing YAML MCP config files (Hermes `mcp_servers:` and Block Goose `extensions:`) without
+//! external YAML dependencies, keeping comments, key order, and unrelated top-level sections intact.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,6 +11,25 @@ use super::fsx;
 use super::jsonfile::Applied;
 use super::report::{EntryReport, InstallError, Preview, Problem, Status};
 use super::tomlfile::{KEY, Op};
+
+/// YAML config layout supported by [`read_existing_with`], [`apply_with`], and [`snippet_with`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum YamlSchema {
+    /// Hermes: top-level `mcp_servers:` with `command`, `args`, `env`.
+    #[default]
+    Hermes,
+    /// Block Goose: top-level `extensions:` with `name`, `enabled`, `type: stdio`, `cmd`, `args`, `envs`.
+    Goose,
+}
+
+impl YamlSchema {
+    const fn section_key(self) -> &'static str {
+        match self {
+            Self::Hermes => KEY,
+            Self::Goose => "extensions",
+        }
+    }
+}
 
 #[derive(Debug)]
 struct ServerBlock {
@@ -213,8 +228,8 @@ fn parse_server_block(lines: &[String], base_indent: usize) -> Option<LaunchSpec
         let (key, rest) = split_key_value(line.trim_start())?;
         let rest_clean = strip_inline_comment(rest).trim();
         match key.as_str() {
-            "url" => return None,
-            "command" => {
+            "url" | "uri" => return None,
+            "command" | "cmd" => {
                 if rest_clean.is_empty() {
                     return None;
                 }
@@ -244,7 +259,7 @@ fn parse_server_block(lines: &[String], base_indent: usize) -> Option<LaunchSpec
                     }
                 }
             }
-            "env" => {
+            "env" | "envs" => {
                 if !rest_clean.is_empty() {
                     if rest_clean != "{}" {
                         return None;
@@ -280,7 +295,8 @@ fn parse_server_block(lines: &[String], base_indent: usize) -> Option<LaunchSpec
     })
 }
 
-fn parse_doc(text: &str) -> Result<ParsedDoc, InstallError> {
+fn parse_doc(text: &str, schema: YamlSchema) -> Result<ParsedDoc, InstallError> {
+    let section_key = schema.section_key();
     let trailing_newline = text.ends_with('\n');
     let lines: Vec<String> = if text.is_empty() {
         Vec::new()
@@ -299,12 +315,12 @@ fn parse_doc(text: &str) -> Result<ParsedDoc, InstallError> {
         };
         if indent == 0
             && let Some((key, rest)) = split_key_value(line)
-            && key == KEY
+            && key == section_key
         {
             let clean = strip_inline_comment(rest).trim();
             if !clean.is_empty() && clean != "{}" {
                 return Err(InstallError::ConfigRead(format!(
-                    "config.yaml: `{KEY}` is not a mapping"
+                    "config.yaml: `{section_key}` is not a mapping"
                 )));
             }
             section_line = Some(idx);
@@ -354,7 +370,9 @@ fn parse_doc(text: &str) -> Result<ParsedDoc, InstallError> {
         };
         if indent == base {
             let (name, _) = split_key_value(line.trim_start()).ok_or_else(|| {
-                InstallError::ConfigRead(format!("config.yaml: invalid YAML entry under `{KEY}`"))
+                InstallError::ConfigRead(format!(
+                    "config.yaml: invalid YAML entry under `{section_key}`"
+                ))
             })?;
             server_starts.push((idx, name));
         }
@@ -442,50 +460,79 @@ fn quote_yaml(value: &str) -> String {
     out
 }
 
-fn render_entry(entry: &Entry, base_indent: usize) -> Vec<String> {
+fn render_entry(entry: &Entry, base_indent: usize, schema: YamlSchema) -> Vec<String> {
     let pad = " ".repeat(base_indent);
     let inner = " ".repeat(base_indent + 2);
     let item = " ".repeat(base_indent + 4);
     let mut out = Vec::new();
     out.push(format!("{pad}{}:", quote_yaml(&entry.name)));
-    out.push(format!(
-        "{inner}command: {}",
-        quote_yaml(&entry.spec.command)
-    ));
-    if entry.spec.args.is_empty() {
-        out.push(format!("{inner}args: []"));
-    } else {
-        out.push(format!("{inner}args:"));
-        for arg in &entry.spec.args {
-            out.push(format!("{item}- {}", quote_yaml(arg)));
+    match schema {
+        YamlSchema::Hermes => {
+            out.push(format!(
+                "{inner}command: {}",
+                quote_yaml(&entry.spec.command)
+            ));
+            if entry.spec.args.is_empty() {
+                out.push(format!("{inner}args: []"));
+            } else {
+                out.push(format!("{inner}args:"));
+                for arg in &entry.spec.args {
+                    out.push(format!("{item}- {}", quote_yaml(arg)));
+                }
+            }
+            if !entry.spec.env.is_empty() {
+                out.push(format!("{inner}env:"));
+                for (k, v) in &entry.spec.env {
+                    out.push(format!("{item}{}: {}", quote_yaml(k), quote_yaml(v)));
+                }
+            }
         }
-    }
-    if !entry.spec.env.is_empty() {
-        out.push(format!("{inner}env:"));
-        for (k, v) in &entry.spec.env {
-            out.push(format!("{item}{}: {}", quote_yaml(k), quote_yaml(v)));
+        YamlSchema::Goose => {
+            out.push(format!("{inner}name: {}", quote_yaml(&entry.name)));
+            out.push(format!("{inner}enabled: true"));
+            out.push(format!("{inner}type: stdio"));
+            out.push(format!("{inner}cmd: {}", quote_yaml(&entry.spec.command)));
+            if entry.spec.args.is_empty() {
+                out.push(format!("{inner}args: []"));
+            } else {
+                out.push(format!("{inner}args:"));
+                for arg in &entry.spec.args {
+                    out.push(format!("{item}- {}", quote_yaml(arg)));
+                }
+            }
+            if !entry.spec.env.is_empty() {
+                out.push(format!("{inner}envs:"));
+                for (k, v) in &entry.spec.env {
+                    out.push(format!("{item}{}: {}", quote_yaml(k), quote_yaml(v)));
+                }
+            }
         }
     }
     out
 }
 
-/// The YAML that registers `entries`, for a dry run and for a file to edit by hand.
-pub fn snippet(entries: &[&Entry]) -> String {
-    let mut lines = vec![format!("{KEY}:")];
+/// The YAML that registers `entries` using `schema`.
+pub fn snippet_with(entries: &[&Entry], schema: YamlSchema) -> String {
+    let mut lines = vec![format!("{}:", schema.section_key())];
     for entry in entries {
-        lines.extend(render_entry(entry, 2));
+        lines.extend(render_entry(entry, 2, schema));
     }
     let mut text = lines.join("\n");
     text.push('\n');
     text
 }
 
-/// The entries in the YAML file at `path`.
+/// The YAML that registers `entries`, for a dry run and for a file to edit by hand (Hermes layout).
+pub fn snippet(entries: &[&Entry]) -> String {
+    snippet_with(entries, YamlSchema::Hermes)
+}
+
+/// The entries in the YAML file at `path` for the requested `schema`.
 ///
 /// # Errors
 ///
 /// A message saying why the file could not be read.
-pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
+pub fn read_existing_with(path: &Path, schema: YamlSchema) -> Result<Existing, InstallError> {
     let Some(text) = load_text(path).map_err(|p| match p {
         Problem::Failed(msg) => InstallError::ConfigRead(msg),
         Problem::Refused { reason, .. } => InstallError::ConfigRead(reason),
@@ -493,7 +540,7 @@ pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
     else {
         return Ok(Existing::new());
     };
-    let parsed = parse_doc(&text)
+    let parsed = parse_doc(&text, schema)
         .map_err(|why| InstallError::ConfigRead(format!("{}: {why:#}", path.display())))?;
     Ok(parsed
         .servers
@@ -502,18 +549,32 @@ pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
         .collect())
 }
 
-/// Applies `ops` to the YAML file at `path` in one read and one write, or shows them when
-/// `dry_run` is set.
+/// The entries in the YAML file at `path` (Hermes `mcp_servers:` layout).
 ///
 /// # Errors
 ///
-/// [`Problem::Refused`] when the file is not valid YAML for Hermes; [`Problem::Failed`] when it
+/// A message saying why the file could not be read.
+pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
+    read_existing_with(path, YamlSchema::Hermes)
+}
+
+/// Applies `ops` to the YAML file at `path` in one read and one write using `schema`.
+///
+/// # Errors
+///
+/// [`Problem::Refused`] when the file is not valid YAML for `schema`; [`Problem::Failed`] when it
 /// cannot be read or written.
-pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Problem> {
+pub fn apply_with(
+    path: &Path,
+    ops: &[Op<'_>],
+    dry_run: bool,
+    schema: YamlSchema,
+) -> Result<Applied, Problem> {
+    let section_key = schema.section_key();
     let text = load_text(path)?.unwrap_or_default();
-    let parsed = parse_doc(&text).map_err(|why| {
+    let parsed = parse_doc(&text, schema).map_err(|why| {
         Problem::refused(format!(
-            "{}: {why:#}, so mcp-install does not rewrite it",
+            "{}: {why:#}, so mcp-dock does not rewrite it",
             path.display()
         ))
     })?;
@@ -567,7 +628,7 @@ pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Prob
         if !write.is_empty() {
             preview.push(Preview::Snippet {
                 heading: format!("would write to {}", path.display()),
-                text: snippet(&write),
+                text: snippet_with(&write, schema),
             });
         }
         if !remove.is_empty() {
@@ -575,14 +636,14 @@ pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Prob
                 heading: format!("would remove from {}", path.display()),
                 text: remove
                     .iter()
-                    .map(|name| format!("{KEY}.{name}"))
+                    .map(|name| format!("{section_key}.{name}"))
                     .collect::<Vec<_>>()
                     .join("\n"),
             });
         }
         return Ok(Applied { reports, preview });
     }
-    let updated = rewrite_yaml(&parsed, &write, &remove);
+    let updated = rewrite_yaml(&parsed, &write, &remove, schema);
     fsx::replace(path, updated.as_bytes())
         .map_err(|e| Problem::Failed(format!("cannot write {}: {e:#}", path.display())))?;
     Ok(Applied {
@@ -591,7 +652,23 @@ pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Prob
     })
 }
 
-fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String {
+/// Applies `ops` to the YAML file at `path` in one read and one write (Hermes layout).
+///
+/// # Errors
+///
+/// [`Problem::Refused`] when the file is not valid YAML for Hermes; [`Problem::Failed`] when it
+/// cannot be read or written.
+pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Problem> {
+    apply_with(path, ops, dry_run, YamlSchema::Hermes)
+}
+
+fn rewrite_yaml(
+    parsed: &ParsedDoc,
+    write: &[&Entry],
+    remove: &[&str],
+    schema: YamlSchema,
+) -> String {
+    let section_key = schema.section_key();
     let Some(sec_idx) = parsed.section_line else {
         let mut lines = parsed.lines.clone();
         while lines.last().is_some_and(|l| l.trim().is_empty()) {
@@ -600,9 +677,9 @@ fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String
         if !lines.is_empty() {
             lines.push(String::new());
         }
-        lines.push(format!("{KEY}:"));
+        lines.push(format!("{section_key}:"));
         for entry in write {
-            lines.extend(render_entry(entry, 2));
+            lines.extend(render_entry(entry, 2, schema));
         }
         let mut out = lines.join("\n");
         out.push('\n');
@@ -610,12 +687,10 @@ fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String
     };
 
     let mut lines = parsed.lines.clone();
-    // Normalize `mcp_servers: {}` to `mcp_servers:` if we are adding entries.
     if !write.is_empty() && lines[sec_idx].contains("{}") {
-        lines[sec_idx] = format!("{KEY}:");
+        lines[sec_idx] = format!("{section_key}:");
     }
 
-    // Apply removals and replacements from bottom to top so line indices remain valid.
     let mut edits: Vec<(usize, usize, Vec<String>)> = Vec::new();
     for block in &parsed.servers {
         if remove.contains(&block.name.as_str()) {
@@ -624,7 +699,7 @@ fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String
             edits.push((
                 block.start_line,
                 block.end_line,
-                render_entry(entry, parsed.indent),
+                render_entry(entry, parsed.indent, schema),
             ));
         }
     }
@@ -637,7 +712,6 @@ fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String
         section_end = section_end + added_len - removed_len;
     }
 
-    // Append new entries that were not already present.
     let new_entries: Vec<&Entry> = write
         .iter()
         .copied()
@@ -650,7 +724,7 @@ fn rewrite_yaml(parsed: &ParsedDoc, write: &[&Entry], remove: &[&str]) -> String
         }
         let mut inserted = Vec::new();
         for entry in new_entries {
-            inserted.extend(render_entry(entry, parsed.indent));
+            inserted.extend(render_entry(entry, parsed.indent, schema));
         }
         lines.splice(insert_at..insert_at, inserted);
     }
@@ -713,5 +787,31 @@ mod tests {
         let removed = apply(&path, &[Op::Remove { name: "example" }], false).expect("remove");
         assert_eq!(removed.reports[0].status, Status::Removed);
         assert!(read_existing(&path).expect("after").is_empty());
+    }
+
+    #[test]
+    fn goose_extensions_yaml_roundtrip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, "GOOSE_PROVIDER: anthropic\n").expect("write");
+        let e = sample_entry("example");
+        let applied = apply_with(
+            &path,
+            &[Op::Upsert {
+                entry: &e,
+                force: false,
+            }],
+            false,
+            YamlSchema::Goose,
+        )
+        .expect("apply goose");
+        assert_eq!(applied.reports[0].status, Status::Added);
+        let content = fs::read_to_string(&path).expect("read");
+        assert!(content.contains("extensions:\n  example:\n"));
+        assert!(content.contains("type: stdio"));
+        assert!(content.contains("cmd: "));
+        assert!(content.contains("envs:"));
+        let existing = read_existing_with(&path, YamlSchema::Goose).expect("read goose");
+        assert_eq!(existing.get("example"), Some(&Some(e.spec)));
     }
 }

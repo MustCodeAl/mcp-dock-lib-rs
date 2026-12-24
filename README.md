@@ -1,6 +1,6 @@
 # mcp-dock
 
-All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, doctor diagnostics, repair, and an optional interactive TUI across 35 AI clients (IDEs, JetBrains, Neovim, editors, extensions, CLIs, desktop apps) plus Docker MCP Toolkit. Users never have to ask you to add support for their specific client.
+All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, **automatic problematic-install auditing**, compiler-style secret-redacted errors, tool integrity fingerprinting, prompt token budget estimates, reusable **MCP harnesses**, a **cross-agent collaboration hub** (`mcp_dock_hub.py`), OS integrations, and an optional interactive TUI across **42 AI clients** (including **Google Antigravity**), **Docker MCP Toolkit**, **18 online web/workflow/SDK clients**, and **12 external/decompiler bridges** (`Ghidra`, `IDA Pro`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`, `iTerm2`, `Xcode`, `Emacs`). Users never have to ask you to add support for their specific client.
 
 ## Quick start (1 line with `rmcp`)
 
@@ -87,6 +87,25 @@ mcp-dock = { git = "https://github.com/MustCodeAl/mcp-dock", features = ["usage-
 ```rust
 let server = mcp_dock::usage_rmcp::UsageMcpServer::from_kdl(&MyCli::to_kdl(), "/path/to/my-cli")?;
 let reports = mcp_dock::rmcp::install_detected(&server, ["mcp"])?;
+```
+
+## Declarative macros & `rmcp-openapi` (`openapi` feature)
+
+Use the built-in declarative macros (`dock_entry!`, `dock_install!`, `dock_audit!`, `dock_targets!`) for concise setup:
+
+```rust
+let reports = mcp_dock::dock_install!("my-tool", ["mcp"], { "LOG_LEVEL" => "info" })?;
+let audit = mcp_dock::dock_audit!()?;
+let entry = mcp_dock::dock_entry!("demo", "/usr/local/bin/demo-mcp", ["mcp"]);
+let servers = mcp_dock::dock_targets![
+    "demo" => mcp_dock::ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
+];
+```
+
+Enable `features = ["openapi"]` to turn any OpenAPI 3.x spec into an `rmcp` MCP server via `rmcp-openapi` and install it across all detected clients in one call:
+
+```rust
+let reports = mcp_dock::openapi::install_openapi_detected(spec_json, "https://api.example.com", ["mcp"])?;
 ```
 
 ## Compose with `rmcp-router` (`rmcp-router` feature)
@@ -188,15 +207,51 @@ let spec = mcp_dock::PluginBundleSpec {
 mcp_dock::generate_plugin_bundle(std::path::Path::new("./dist/plugin"), &spec, mcp_dock::PluginTarget::All, false)?;
 ```
 
-## Supported clients (35 + Docker MCP Toolkit)
+## Supported clients (42 native + Docker + 18 web + 12 external bridges)
 
-- **IDEs**: Antigravity, Cursor, JetBrains (Junie / AI Assistant via `~/.junie/mcp/mcp.json` and `.junie/mcp/mcp.json`), Trae, VS Code, VS Code Insiders, Windsurf (Devin, with legacy `~/.codeium/windsurf` fallback).
+- **Google Antigravity** (first-class target: App, IDE, CLI, and IDE extensions): `~/.gemini/config/mcp_config.json` (user) and `.agents/mcp_config.json` (project), remote `serverUrl` formatting via `mcp_dock::antigravity_remote_setup(...)`, and native `.antigravity-plugin/plugin.json` bundles via `mcp_dock::plugin_gen`.
+- **IDEs**: Android Studio (auto-discovers latest `Google/AndroidStudio*`), Google Antigravity, Cursor, JetBrains (Junie / AI Assistant via `~/.junie/mcp/mcp.json` and `.junie/mcp/mcp.json`), Trae, Visual Studio (`%USERPROFILE%\.mcp.json` / `.mcp.json`), VS Code, VS Code Insiders, Windsurf (Devin, with legacy `~/.codeium/windsurf` fallback).
 - **Neovim**: MCPHub (`~/.config/mcphub/servers.json` and `.mcphub/servers.json`).
 - **Text editors**: Zed.
 - **IDE extensions**: Augment Code, Cline, Kilo, Roo Code.
-- **CLIs**: Amp (`amp.mcpServers`), Claude Code (`claude mcp` CLI), Codex (`codex mcp` CLI with comment-preserving `config.toml` fallback), Copilot CLI, Droid, Gemini CLI, Grok, Hermes (comment-preserving YAML), Kimi, Kiro, OMP, OpenClaw, OpenCode, Pi, Plank, Qwen Code, Mistral Vibe.
-- **Desktop apps & launchers**: Claude Desktop, Jan, LM Studio, Raycast (macOS and Windows), Warp.
+- **CLIs**: Amazon Q Developer (`~/.aws/amazonq/mcp.json` / `.amazonq/mcp.json`), Amp (`amp.mcpServers`), Claude Code (`claude mcp` CLI), Codex (`codex mcp` CLI with comment-preserving `config.toml` fallback), Copilot CLI, Droid, Gemini CLI, Block Goose (comment-preserving YAML `extensions:`), Grok, Hermes (comment-preserving YAML `mcp_servers:`), Kimi, Kiro, OMP, OpenClaw, OpenCode, Pi, Plank, Qwen Code, Mistral Vibe.
+- **Terminals**: Warp (`~/.warp/.mcp.json` and `.warp/.mcp.json`).
+- **Desktop apps & launchers**: AnythingLLM Desktop, Chatbox, Claude Desktop, 5ire, Jan, LM Studio, Raycast (macOS and Windows).
+- **Containers**: Docker MCP Toolkit (`mcp_dock::docker`).
+- **OS native integrations (`mcp_dock::os_integrations`)**: Windows On-Device Agent Registry (`odr.exe` `manifest.json` + CLI commands), macOS `launchd` LaunchAgent `.plist` + Xcode 26+ `xcrun mcpbridge`, Linux hardened `systemd --user` service units.
+- **Online web clients, workflows & cloud SDKs (`mcp_dock::web_clients`)**: Claude.ai, ChatGPT, Open WebUI, LibreChat, TypingMind, LobeChat, AnythingLLM (Docker/Web), Perplexity, Mistral Le Chat, Grok Web, Dust, n8n, Dify, Flowise, Langflow, Zapier MCP, Vercel AI SDK, Cloudflare Agents SDK.
+- **External tools & decompiler / RE bridges (`mcp_dock::integrations`)**: iTerm2 (`iterm-mcp` / `iterm2-mcp-server` via iTerm2 Python API, since iTerm2 does not read a native `mcp.json`), Xcode (`xcrun mcpbridge`), Emacs (`mcp.el`), Cherry Studio (UI import/export), Msty (Toolbox UI), Ghidra (`GhidraMCP`), IDA Pro / Free (`ida-pro-mcp` / `HexRaysSA/ida-mcp`), Binary Ninja (`binaryninja-mcp`), Radare2 (`radare2-mcp` / `r2mcp`), iaito (`r2mcp` via r2pipe), Rizin (`rizin-mcp`), Cutter (`CutterMCP`), JADX (`jadx-ai-mcp`), Frida (`frida-mcp`).
+
+## Automatic problem detection, rich errors, integrity & budgets
+
+- **Zero-config audit (`mcp_dock::audit_all_clients`)**: scans all clients without needing an expected server list. Detects missing binaries, broken symlinks, malformed configs (with `line:col`), wrong JSON root keys (`mcpServers` in VS Code/Zed), duplicate user/project shadowing, legacy paths, hardcoded plaintext secrets (always redacted), cleartext remote URLs, overly permissive Unix modes, shell wrappers, `npx` missing `-y` or unpinned packages, stale Homebrew Cellar paths, and cross-client config skew.
+- **Compiler-style errors (`err.render_pretty()` / `ErrorReport`)**: stable `MCPDOCK-E00X` code, `file:line:col`, secret-redacted source excerpt with caret pointer, plain-English `why`, ordered `fix` steps, and JSON output.
+- **Tool integrity & token budgets (`mcp_dock::integrity`)**: FNV-1a schema/description/safety-hint snapshots (`destructiveHint` weakening triggers quarantine recommendations) and prompt token budget estimates (`> 4,000` tokens flags lazy-discovery recommendation).
+- **MCP harness generator (`mcp_dock::generate_harness`)**: generates `mcp-dock.harness.toml`, `policy.json`, per-client configs (always including Antigravity by default), `eval-cases.json`, `verify.sh`, `os/` daemon units, and `bridges/` (`mcpo`/`supergateway`) snippets.
+- **Cross-agent collaboration hub (`mcp_dock::install_coop_hub`)**: generates a zero-dependency local `mcp_dock_hub.py` stdio MCP server (owner-only `0o700`/`0o600` `.mcp-hub/`, zero network exposure) and installs it across CLIs, IDEs, terminals, and desktop apps so sub-agents and cross-agent clients share presence, messages, TTL path locks, atomic tasks, blackboard memory, and handoffs.
 - **Containers**: Docker MCP Toolkit / Gateway (`mcp_dock::docker`).
+
+## Web clients, local self-hosted, remote servers, and auth setups
+
+Generate step-by-step web connector setups (plus OAuth 2.1 PKCE metadata JSON and secret-free `.env.example` files with `${ENV_VAR}` placeholders):
+
+```rust
+let auth = mcp_dock::AuthKind::OAuth2Pkce {
+    issuer_url: "https://auth.example.com".into(),
+    authorization_url: "https://auth.example.com/authorize".into(),
+    token_url: "https://auth.example.com/token".into(),
+    client_id: "my-public-client".into(),
+    scopes: vec!["mcp:read".into()],
+    redirect_uri: Some("https://claude.ai/api/mcp/auth_callback".into()),
+};
+let setup = mcp_dock::generate_web_client_setup(
+    mcp_dock::WebClient::LibreChat,
+    "my-tool",
+    "https://mcp.example.com/mcp",
+    &auth,
+);
+let bundle = mcp_dock::generate_auth_setup("https://mcp.example.com/mcp", &auth);
+```
 
 ## Safety guarantees
 
