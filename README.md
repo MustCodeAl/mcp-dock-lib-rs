@@ -1,6 +1,15 @@
 # mcp-dock
 
-All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, **automatic problematic-install auditing**, compiler-style secret-redacted errors, tool integrity fingerprinting, prompt token budget estimates, reusable **MCP harnesses**, a **cross-agent collaboration hub** (`mcp_dock_hub.py`), OS integrations, and an optional interactive TUI across **42 AI clients** (including **Google Antigravity**), **Docker MCP Toolkit**, **18 online web/workflow/SDK clients**, and **12 external/decompiler bridges** (`Ghidra`, `IDA Pro`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`, `iTerm2`, `Xcode`, `Emacs`). Users never have to ask you to add support for their specific client.
+All-in-one MCP installation library for Rust. Add `mcp-dock` once to your MCP server and it handles detection, installation, protocol choice, port config, backups/restore, upgrades, **automatic problematic-install auditing**, compiler-style secret-redacted errors, tool integrity fingerprinting, prompt token budget estimates, reusable **MCP harnesses**, a **cross-agent collaboration hub** (`mcp_dock_hub.py`), OS integrations, and an optional interactive TUI across **42 AI clients** (including **Google Antigravity**), **Docker MCP Toolkit**, **18 online web/workflow/SDK clients**, and **14 external/decompiler bridges** (`Ghidra`, `IDA Pro`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`, `iTerm2`, `Xcode`, `Emacs`, `Cherry Studio`, `Msty`). Users never have to ask you to add support for their specific client.
+
+## Documentation
+
+- [docs/README.md](docs/README.md) — full documentation index (Context7-ready via `context7.json` and `llms.txt`)
+- [docs/getting-started.md](docs/getting-started.md) — feature flags, 1-line install, macros, `rmcp`, `rmcp-router`, `rmcp-openapi`, `rust-mcp-sdk`, `usage-rmcp`, and `tui`
+- [docs/clients.md](docs/clients.md) — all 42 native clients (incl. Google Antigravity), 18 web clients, and Docker
+- [docs/audit-errors-and-security.md](docs/audit-errors-and-security.md) — zero-config audit, `ErrorReport`, security, integrity, and token budgets
+- [docs/os-and-bridges.md](docs/os-and-bridges.md) — Windows `odr.exe`, macOS `launchd`/Xcode, Linux `systemd --user`, and 14 external/RE bridges
+- [docs/harnesses-and-coop.md](docs/harnesses-and-coop.md) — harnesses, plugin bundles, companions, and `mcp_dock_hub.py`
 
 ## Quick start (1 line with `rmcp`)
 
@@ -207,7 +216,7 @@ let spec = mcp_dock::PluginBundleSpec {
 mcp_dock::generate_plugin_bundle(std::path::Path::new("./dist/plugin"), &spec, mcp_dock::PluginTarget::All, false)?;
 ```
 
-## Supported clients (42 native + Docker + 18 web + 12 external bridges)
+## Supported clients (42 native + Docker + 18 web + 14 external bridges)
 
 - **Google Antigravity** (first-class target: App, IDE, CLI, and IDE extensions): `~/.gemini/config/mcp_config.json` (user) and `.agents/mcp_config.json` (project), remote `serverUrl` formatting via `mcp_dock::antigravity_remote_setup(...)`, and native `.antigravity-plugin/plugin.json` bundles via `mcp_dock::plugin_gen`.
 - **IDEs**: Android Studio (auto-discovers latest `Google/AndroidStudio*`), Google Antigravity, Cursor, JetBrains (Junie / AI Assistant via `~/.junie/mcp/mcp.json` and `.junie/mcp/mcp.json`), Trae, Visual Studio (`%USERPROFILE%\.mcp.json` / `.mcp.json`), VS Code, VS Code Insiders, Windsurf (Devin, with legacy `~/.codeium/windsurf` fallback).

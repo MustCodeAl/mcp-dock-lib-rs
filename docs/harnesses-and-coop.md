@@ -1,0 +1,87 @@
+# Harnesses, Plugins & Cross-Agent Hub
+
+## MCP harness generator (`mcp_dock::harness`)
+
+Generate a self-contained, multi-client MCP harness bundle (always including Google Antigravity in default presets):
+
+```rust
+let servers = mcp_dock::dock_targets![
+    "demo" => mcp_dock::ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
+];
+let spec = mcp_dock::HarnessSpec::new("team-harness", servers);
+let report = mcp_dock::generate_harness(std::path::Path::new("./dist/harness"), &spec, false)?;
+```
+
+Presets: `Minimal`, `MultiClient` (default), `SecurityAudit`, `ReverseEngineering`, `CrossAgentTeam`.
+
+Generated layout:
+
+```text
+harness/
+├── mcp-dock.harness.toml   # Canonical multi-client sync manifest
+├── policy.json             # Loopback, secret, payload cap, allowlist/denylist policy
+├── eval-cases.json         # Starter initialize / tools-list / policy checks
+├── verify.sh               # Portable smoke-test script
+├── clients/                # Per-client configs (antigravity.json, goose.yaml, ...)
+├── os/                     # macOS launchd .plist and Linux systemd .service units
+└── bridges/README.md       # mcpo (Open WebUI) & supergateway stdio-to-HTTP snippets
+```
+
+## Plugin bundles & companion files (`plugin_gen`, `assets`)
+
+Install inline or file-backed instruction, rule, agent, and skill files alongside your server (using `<!-- mcp-dock:<name>:begin/end -->` markers inside shared `AGENTS.md` / `CLAUDE.md` files so user edits stay intact):
+
+```rust
+let assets = [
+    mcp_dock::CompanionAsset::from_inline(
+        mcp_dock::CompanionKind::Instruction,
+        "my-tool",
+        "Use `my-tool` MCP for project tasks.",
+    ),
+];
+mcp_dock::install_companions(&env, &detected, mcp_dock::Scope::Project, &assets, false)?;
+```
+
+Generate complete installable plugin bundles (`Antigravity`, `ClaudeCode`, `Cursor`, `Codex`, or `All`):
+
+```rust
+let spec = mcp_dock::PluginBundleSpec {
+    name: "my-tool".into(),
+    version: "1.0.0".into(),
+    description: "My MCP plugin".into(),
+    author: Some("Acme".into()),
+    server: mcp_dock::ServerTarget::websocket_port("127.0.0.1", 8931, "/ws"),
+    companions: assets.to_vec(),
+};
+mcp_dock::generate_plugin_bundle(
+    std::path::Path::new("./dist/plugin"),
+    &spec,
+    mcp_dock::PluginTarget::All,
+    false,
+)?;
+```
+
+## Cross-agent collaboration hub (`mcp_dock::coop`)
+
+Generate a zero-dependency Python 3 stdio MCP server (`mcp_dock_hub.py`) and install it into CLIs, IDEs (including Google Antigravity, Cursor, VS Code, JetBrains), terminals, and desktop apps so sub-agents and cross-agent sessions coordinate safely over one local directory (`MCP_DOCK_HUB_DIR`, owner-only `0o700`/`0o600`, zero network exposure):
+
+```rust
+let spec = mcp_dock::CoopHubSpec::new("agent-hub", "/path/to/project/.mcp-hub");
+let installed = mcp_dock::install_coop_hub(
+    &env,
+    &[mcp_dock::Client::Antigravity, mcp_dock::Client::ClaudeCode, mcp_dock::Client::Cursor],
+    mcp_dock::Scope::User,
+    &spec,
+    std::path::Path::new("/path/to/hub"),
+    false,
+)?;
+```
+
+Tools exposed by `mcp_dock_hub.py`:
+
+- `hub_register`, `hub_presence`
+- `hub_post_message`, `hub_read_messages` (cursor-based inbox, `@agent`/`@all`)
+- `hub_claim_paths`, `hub_release_paths` (TTL file/glob locks preventing concurrent overwrites)
+- `hub_task_create`, `hub_task_claim`, `hub_task_update`, `hub_task_list`
+- `hub_blackboard_set`, `hub_blackboard_get` (mirrored to human-readable `BOARD.md`)
+- `hub_handoff` (structured CLI/IDE/App/sub-agent handoff packet)

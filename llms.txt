@@ -1,0 +1,15 @@
+# mcp-dock
+
+> All-in-one Rust library for installing, auditing, repairing, and probing Model Context Protocol (MCP) servers across 42 native AI clients, Docker MCP Toolkit, 18 online web/workflow/SDK clients, OS registries, 14 external/decompiler bridges, reusable harnesses, and a local cross-agent collaboration hub.
+
+Repository: https://github.com/MustCodeAl/mcp-dock
+Version: `0.3.0` (Rust edition `2024`, MSRV `1.100`, MIT license)
+
+## Docs
+
+- [Docs Index](docs/README.md): Overview and navigation across all guides.
+- [Getting Started](docs/getting-started.md): Installation, Cargo feature flags, 1-line `dock`, macros, `rmcp`, `rmcp-router`, `rmcp-openapi`, `rust-mcp-sdk`, `usage-rmcp`, and `tui`.
+- [Supported Clients](docs/clients.md): Complete table of 42 native clients (including Google Antigravity), 18 online web/workflow/SDK clients, and Docker MCP Toolkit.
+- [Audit, Errors, Security & Integrity](docs/audit-errors-and-security.md): Zero-config `audit_all_clients`, `diagnose`/`doctor_fix`, `ErrorReport` (`MCPDOCK-E001..E007`), secret redaction, Unix `0o600` atomic writes, backups, tool integrity snapshots, and prompt token budget estimates.
+- [OS Integrations & External Bridges](docs/os-and-bridges.md): Windows On-Device Agent Registry (`odr.exe`), macOS `launchd` and Xcode `xcrun mcpbridge`, Linux `systemd --user`, iTerm2, Emacs `mcp.el`, Cherry Studio, Msty, Ghidra, IDA Pro, Binary Ninja, Radare2, iaito, Rizin, Cutter, JADX, and Frida.
+- [Harnesses, Plugins & Cross-Agent Hub](docs/harnesses-and-coop.md): `generate_harness`, `generate_plugin_bundle`, `install_companions`, and `install_coop_hub` (`mcp_dock_hub.py`).
