@@ -3,13 +3,13 @@
 > All-in-one Rust library (`mcp-dock-lib-rs`) for installing, syncing, verifying, auditing, repairing, and inspecting Model Context Protocol (MCP) servers across 46 native AI clients, unified `.agents/skills/` Agent Skills, versioned history/rollback, custom install paths, OS keychain secrets, Docker MCP Toolkit, 18 online web/workflow/SDK clients, OS registries, 19 external/terminal/decompiler bridges, reusable harnesses, and a local cross-agent collaboration hub.
 
 Repository: https://github.com/MustCodeAl/mcp-dock-lib-rs
-Version: `0.4.0` (Rust edition `2024`, MSRV `1.100`, MIT license)
+Version: `0.4.1` (Rust edition `2024`, MSRV `1.100`, MIT license)
 
 ## Docs
 
 - [Docs Index](docs/README.md): Overview and navigation across all guides.
 - [Getting Started](docs/getting-started.md): Installation, Cargo feature flags, 1-line `dock`, macros, `rmcp`, `rmcp-router`, `rmcp-openapi`, `rust-mcp-sdk`, `usage-rmcp`, and `tui`.
-- [Supported Clients](docs/clients.md): Complete table of 45 native clients (including Google Antigravity, Warp, Crush, oterm, Rovo Dev), path lookup & custom install paths, 18 online web/workflow/SDK clients, and Docker MCP Toolkit.
+- [Supported Clients](docs/clients.md): Complete table of 46 native clients (including Google Antigravity, Trae, Trae CN, Warp, Crush, oterm, Rovo Dev), path lookup & custom install paths, 18 online web/workflow/SDK clients, and Docker MCP Toolkit.
 - [Audit, Errors, Security & Integrity](docs/audit-errors-and-security.md): Post-install verification (`verify_install`, `install_and_verify_detected`), OS keychain & `${ENV_VAR}` secrets (`SecretRef`), zero-config `audit_all_clients`, `diagnose`/`doctor_fix`, `ErrorReport` (`MCPDOCK-E001..E009`), secret redaction, Unix `0o600` atomic writes, backups, tool integrity snapshots, and prompt token budget estimates.
 - [OS Integrations & External Bridges](docs/os-and-bridges.md): Windows On-Device Agent Registry (`odr.exe`), macOS `launchd` and Xcode `xcrun mcpbridge`, Linux `systemd --user`, iTerm2, Zellij, Tabby, Windows Terminal, tmux/termcp, Continue.dev, Emacs `mcp.el`, Cherry Studio, Msty, Ghidra, IDA Pro, Binary Ninja, Radare2, iaito, Rizin, Cutter, JADX, and Frida.
 - [Harnesses, Plugins & Cross-Agent Hub](docs/harnesses-and-coop.md): `generate_harness`, `generate_plugin_bundle`, `install_companions`, and `install_coop_hub` (`mcp_dock_hub.py`).

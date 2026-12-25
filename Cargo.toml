@@ -1,12 +1,27 @@
 [package]
 name = "mcp-dock-lib-rs"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 description = "All-in-one Rust library to dock, sync, verify, audit, repair, and probe MCP servers across 46 AI clients, Agent Skills, 18 web clients, OS registries, terminal/RE bridges, harnesses, and a cross-agent hub."
+readme = "README.md"
 repository = "https://github.com/MustCodeAl/mcp-dock-lib-rs"
-publish = false
+documentation = "https://docs.rs/mcp-dock-lib-rs"
+keywords = ["mcp", "ai-agents", "cli", "config", "installer"]
+categories = ["development-tools", "config", "command-line-utilities"]
+exclude = [
+    ".github/",
+    ".tokensave/",
+    ".unsloppy/",
+    "context7.json",
+    "deny.toml",
+    "llms.txt",
+]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 dirs = "7.0"

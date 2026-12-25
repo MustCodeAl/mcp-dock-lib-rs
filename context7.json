@@ -1,12 +1,12 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
-  "projectTitle": "mcp-dock",
-  "description": "All-in-one Rust library for installing, auditing, repairing, and probing MCP servers across 42 AI clients (including Google Antigravity), Docker MCP Toolkit, 18 web/workflow/SDK clients, OS registries, 14 external/decompiler bridges, reusable MCP harnesses, and a local cross-agent collaboration hub.",
+  "projectTitle": "mcp-dock-lib-rs",
+  "description": "All-in-one Rust library for installing, syncing, verifying, auditing, repairing, and probing MCP servers across 46 AI clients (including Google Antigravity, Trae, Trae CN), unified Agent Skills, Docker MCP Toolkit, 18 web/workflow/SDK clients, OS registries, 19 external/terminal/decompiler bridges, reusable MCP harnesses, and a local cross-agent collaboration hub.",
   "folders": ["docs"],
-  "excludeFolders": ["target", ".git", ".tokensave"],
+  "excludeFolders": ["target", ".git", ".tokensave", ".unsloppy"],
   "rules": [
     "All filesystem lookups derive from Env so tests remain hermetic using Env::rooted(temp_dir, os).",
-    "For Google Antigravity remote servers, mcp-dock emits the serverUrl field (not url) via antigravity_remote_setup or ServerTarget::to_remote_json_for(Client::Antigravity).",
-    "Never invent config file paths for tools without a standalone editable MCP JSON file (such as iTerm2, Xcode, Emacs, Cherry Studio, or Msty); use mcp_dock::integrations for their verified bridges."
+    "For Google Antigravity remote servers, mcp-dock-lib-rs emits the serverUrl field (not url) via antigravity_remote_setup or ServerTarget::to_remote_json_for(Client::Antigravity).",
+    "Never invent config file paths for tools without a standalone editable MCP JSON file (such as iTerm2, Xcode, Emacs, Cherry Studio, or Msty); use mcp_dock_lib_rs::integrations for their verified bridges."
   ]
 }

@@ -1,6 +1,6 @@
 # Supported Clients
 
-Every path and schema in `mcp-dock` is checked against the client's own documentation. Tools without a documented standalone config file are placed in [OS Integrations & External Bridges](os-and-bridges.md) instead of guessing paths.
+Every path and schema in `mcp-dock-lib-rs` is checked against the client's own documentation. Tools without a documented standalone config file are placed in [OS Integrations & External Bridges](os-and-bridges.md) instead of guessing paths.
 
 ## Google Antigravity (first-class target)
 
@@ -12,10 +12,10 @@ Every path and schema in `mcp-dock` is checked against the client's own document
 - Native plugin bundles: `PluginTarget::Antigravity` generates `.antigravity-plugin/plugin.json`, `mcp_config.json`, `rules/`, `skills/`, and `agents/`
 
 ```rust
-let snippet = mcp_dock::antigravity_remote_setup(
+let snippet = mcp_dock_lib_rs::antigravity_remote_setup(
     "my-tool",
     "https://mcp.example.com/mcp",
-    &mcp_dock::AuthKind::None,
+    &mcp_dock_lib_rs::AuthKind::None,
 );
 ```
 
@@ -26,16 +26,16 @@ let snippet = mcp_dock::antigravity_remote_setup(
 Retrieve any client's resolved config path, backup path, CLI binary path, symlink target, or Unix permissions — or write into a custom path (such as a VS Code named profile or Finder-located Raycast config):
 
 ```rust
-let env = mcp_dock::Env::detect()?;
-let path = mcp_dock::client_config_path(&env, mcp_dock::Client::Antigravity, mcp_dock::Scope::User);
-let info = mcp_dock::client_install_info(&env, mcp_dock::Client::Cursor, mcp_dock::Scope::User);
-let report = mcp_dock::dock("my-tool", ["mcp"]).install_to_path(
-    mcp_dock::Client::Vscode,
+let env = mcp_dock_lib_rs::Env::detect()?;
+let path = mcp_dock_lib_rs::client_config_path(&env, mcp_dock_lib_rs::Client::Antigravity, mcp_dock_lib_rs::Scope::User);
+let info = mcp_dock_lib_rs::client_install_info(&env, mcp_dock_lib_rs::Client::Cursor, mcp_dock_lib_rs::Scope::User);
+let report = mcp_dock_lib_rs::dock("my-tool", ["mcp"]).install_to_path(
+    mcp_dock_lib_rs::Client::Vscode,
     std::path::Path::new("/path/to/profile/mcp.json"),
 )?;
 ```
 
-Multi-platform base directories resolved via `mcp_dock::Env`:
+Multi-platform base directories resolved via `mcp_dock_lib_rs::Env`:
 - `<AppSupport>` / `<Config>`: macOS `~/Library/Application Support`, Windows `%APPDATA%`, Linux `~/.config`
 - `<LocalData>`: macOS `~/Library/Application Support`, Windows `%LOCALAPPDATA%`, Linux `~/.local/share`
 - `<Data>`: macOS `~/Library/Application Support`, Windows `%APPDATA%`, Linux `~/.local/share`
@@ -118,15 +118,15 @@ Multi-platform base directories resolved via `mcp_dock::Env`:
 
 ## Online web clients, workflow builders & cloud SDKs (18)
 
-`mcp_dock::web_clients::generate_web_client_setup(client, name, endpoint_url, &auth)` produces ready-to-paste snippets, ordered UI steps, auth instructions, and loopback warnings for cloud-hosted platforms:
+`mcp_dock_lib_rs::web_clients::generate_web_client_setup(client, name, endpoint_url, &auth)` produces ready-to-paste snippets, ordered UI steps, auth instructions, and loopback warnings for cloud-hosted platforms:
 
 `ClaudeWeb`, `ChatGptWeb`, `OpenWebUi`, `LibreChat`, `TypingMind`, `LobeChat`, `AnythingLlmWeb`, `Perplexity`, `MistralLeChat`, `GrokWeb`, `Dust`, `N8n`, `Dify`, `Flowise`, `Langflow`, `Zapier`, `VercelAiSdk`, `CloudflareAgents`.
 
 ## Docker MCP Toolkit
 
 ```rust
-let spec = mcp_dock::docker::DockerServerSpec::new("my-tool", "ghcr.io/org/my-tool:1.0.0")
+let spec = mcp_dock_lib_rs::docker::DockerServerSpec::new("my-tool", "ghcr.io/org/my-tool:1.0.0")
     .args(["mcp"])
     .env("LOG_LEVEL", "info");
-let report = mcp_dock::docker::install_docker_server(&env, "local", &spec, false)?;
+let report = mcp_dock_lib_rs::docker::install_docker_server(&env, "local", &spec, false)?;
 ```

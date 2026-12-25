@@ -5,13 +5,13 @@
 Verify immediately after installing that the config exists, parses cleanly, matches every expected `Entry` without drift, points to an executable command, contains no plaintext secrets, and has owner-only (`0o600`) Unix permissions:
 
 ```rust
-let (reports, checks) = mcp_dock::dock("my-tool", ["mcp"]).install_and_verify_detected()?;
+let (reports, checks) = mcp_dock_lib_rs::dock("my-tool", ["mcp"]).install_and_verify_detected()?;
 assert!(checks.iter().all(|v| v.verified));
 ```
 
-For live MCP protocol verification (`initialize` handshake + `list_tools`), enable `features = ["rmcp-client"]` and call `mcp_dock::rmcp::probe_entry(&entry, timeout).await?`.
+For live MCP protocol verification (`initialize` handshake + `list_tools`), enable `features = ["rmcp-client"]` and call `mcp_dock_lib_rs::rmcp::probe_entry(&entry, timeout).await?`.
 
-## Secrets management (`mcp_dock::secrets`)
+## Secrets management (`mcp_dock_lib_rs::secrets`)
 
 Keep credentials out of `mcp.json`, `config.toml`, and `config.yaml`:
 
@@ -23,10 +23,10 @@ Keep credentials out of `mcp.json`, `config.toml`, and `config.yaml`:
 
 ## Automatic problematic-install detection (`audit_all_clients`)
 
-Call `mcp_dock::audit_detected()?` (or `mcp_dock::dock_audit!()?`, or `mcp_dock::audit_all_clients(&env, &Client::ALL)`) with **no expected server list**. It automatically scans every user and project config and returns an `AuditReport` sorted from most severe to least severe:
+Call `mcp_dock_lib_rs::audit_detected()?` (or `mcp_dock_lib_rs::dock_audit!()?`, or `mcp_dock_lib_rs::audit_all_clients(&env, &Client::ALL)`) with **no expected server list**. It automatically scans every user and project config and returns an `AuditReport` sorted from most severe to least severe:
 
 ```rust
-let report = mcp_dock::dock_audit!()?;
+let report = mcp_dock_lib_rs::dock_audit!()?;
 println!("{}", report.format_human());
 assert!(report.is_healthy());
 ```
@@ -49,14 +49,14 @@ assert!(report.is_healthy());
 | `LegacyPath` | `Low` | Deprecated path such as `~/.codeium/windsurf`, `~/.kimi/mcp.json`, or `~/.omp/mcp.json`. |
 | `WorldReadableConfig` | `Low` | Unix config containing `env` or `headers` readable by group/others. |
 
-For expected-entry validation and atomic repair, use `mcp_dock::diagnose(...)` and `mcp_dock::doctor_fix(...)`.
+For expected-entry validation and atomic repair, use `mcp_dock_lib_rs::diagnose(...)` and `mcp_dock_lib_rs::doctor_fix(...)`.
 
 ## Compiler-style errors (`ErrorReport`)
 
 Every `InstallError` exposes a stable code (`MCPDOCK-E001`..`MCPDOCK-E009`), `diagnostic()`, `render_pretty()`, and `to_json()`:
 
 ```rust
-if let Err(err) = mcp_dock::dock("my-tool", ["mcp"]).install_detected() {
+if let Err(err) = mcp_dock_lib_rs::dock("my-tool", ["mcp"]).install_detected() {
     eprintln!("{}", err.render_pretty());
 }
 ```
@@ -68,7 +68,7 @@ Output includes:
 - Secret-redacted source excerpt with `^ here` caret pointer
 - Plain-English `why:` explanation and numbered `fix:` actions
 
-## Security helpers (`mcp_dock::security`)
+## Security helpers (`mcp_dock_lib_rs::security`)
 
 - `validate_safe_name`: enforces `1..=128` ASCII `[A-Za-z0-9_-]`.
 - `validate_env_var_name`: rejects literal secret values where env var names belong.
@@ -79,11 +79,11 @@ Output includes:
 - `escape_quoted_scalar`: safe escaping for YAML/TOML double-quoted scalars.
 - Unix writes in `fsx::replace` assign `0o600` to newly created config files and preserve existing permissions on edits.
 
-## Auth setup generator (`mcp_dock::auth`)
+## Auth setup generator (`mcp_dock_lib_rs::auth`)
 
 Generates secret-free Bearer, API-key, Basic, and OAuth 2.1 PKCE setup bundles (placeholder env vars only, never writes raw tokens).
 
-## Tool integrity & prompt token budgets (`mcp_dock::integrity`)
+## Tool integrity & prompt token budgets (`mcp_dock_lib_rs::integrity`)
 
 - `fingerprint_tool` / `compare_tool_snapshots`: FNV-1a digest over tool name, description, JSON Schema, `destructiveHint`, and `readOnlyHint`. Weakening `destructiveHint` (`true` -> `false`/`None`) or claiming `readOnlyHint: true` flags `quarantine_recommended = true`.
 - `estimate_tool_tokens` / `estimate_server_budget`: estimates initial prompt token overhead per server and flags `lazy_discovery_recommended = true` above `4,000` tokens.

@@ -1,11 +1,11 @@
 # OS Integrations & External Bridges
 
-## Native OS integrations (`mcp_dock::os_integrations`)
+## Native OS integrations (`mcp_dock_lib_rs::os_integrations`)
 
 Inspect available OS MCP tooling without spawning subprocesses:
 
 ```rust
-let caps = mcp_dock::detect_os_capabilities(&env);
+let caps = mcp_dock_lib_rs::detect_os_capabilities(&env);
 ```
 
 ### Windows On-Device Agent Registry (`odr.exe`)
@@ -22,9 +22,9 @@ let caps = mcp_dock::detect_os_capabilities(&env);
 
 - `generate_systemd_user_unit(name, description, &target)`: hardened `systemd --user` unit with `UMask=0077`, `NoNewPrivileges=true`, `PrivateTmp=true`, and `ProtectSystem=strict`.
 
-## External tool & decompiler / RE bridges (`mcp_dock::integrations`)
+## External tool & decompiler / RE bridges (`mcp_dock_lib_rs::integrations`)
 
-Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/YAML sequences/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock::integrations::ALL` catalogs 19 verified bridges without inventing config paths:
+Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/YAML sequences/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock_lib_rs::integrations::ALL` catalogs 19 verified bridges without inventing config paths:
 
 | ID | Tool | Kind | Upstream bridge |
 | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ Some tools expose sessions *to* MCP clients (or persist MCP state inside interna
 Every reverse-engineering integration carries a loopback-only and VM/container isolation warning for untrusted binaries.
 
 ```rust
-let re_tools = mcp_dock::filter_by_kind(mcp_dock::IntegrationKind::ReverseEngineering);
-let installed = mcp_dock::detect_installed_tools(&env);
-let guide = mcp_dock::render_setup_markdown(re_tools[0], mcp_dock::Client::Antigravity);
+let re_tools = mcp_dock_lib_rs::filter_by_kind(mcp_dock_lib_rs::IntegrationKind::ReverseEngineering);
+let installed = mcp_dock_lib_rs::detect_installed_tools(&env);
+let guide = mcp_dock_lib_rs::render_setup_markdown(re_tools[0], mcp_dock_lib_rs::Client::Antigravity);
 ```

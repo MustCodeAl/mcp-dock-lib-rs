@@ -574,7 +574,7 @@ pub fn audit_all_clients(env: &Env, clients: &[Client]) -> AuditReport {
                 evidence: Some(crate::security::redact_secrets(&detail)),
                 suggestion: "Reinstall or run doctor repair so every client invokes the same binary and args.".to_owned(),
                 auto_fixable: true,
-                docs_url: "https://github.com/MustCodeAl/mcp-dock",
+                docs_url: "https://github.com/MustCodeAl/mcp-dock-lib-rs",
             });
         }
     }
