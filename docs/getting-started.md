@@ -14,11 +14,11 @@ mcp-dock-lib-rs = "0.4"
 | Feature | Adds | Key types / functions |
 | --- | --- | --- |
 | `default` | Core installer, 46 clients, 18 web clients, OS/RE integrations (19 bridges), auto-audit, harnesses, cross-agent hub, macros | `dock`, `detected_clients`, `audit_detected`, `Client`, `ServerTarget`, `generate_harness`, `install_coop_hub` |
-| `rmcp` | Official `rmcp` (`3.14+`) server helper and embeddable `McpInstallerServer` (`MutationPolicy::ReadOnly` default) | `mcp_dock_lib_rs::rmcp::{install_detected, for_handler, McpInstallerServer, MutationPolicy}` |
+| `rmcp` | Official `rmcp` (`3.x`) server helper and embeddable `McpInstallerServer` (`MutationPolicy::ReadOnly` default) | `mcp_dock_lib_rs::rmcp::{install_detected, for_handler, McpInstallerServer, MutationPolicy}` |
 | `rmcp-client` | Live stdio probing via `TokioChildProcess` (`initialize` + `tools/list`) | `mcp_dock_lib_rs::rmcp::{probe_entry, probe_spec, ProbeOutcome}` |
 | `rmcp-router` | Composable router adapter for `rmcp-router` (`0.13+`) | `mcp_dock_lib_rs::rmcp_router::installer_router` |
 | `openapi` | OpenAPI 3.x to `rmcp` MCP server wrapper via `rmcp-openapi` (`0.32+`) | `mcp_dock_lib_rs::openapi::{server_from_value, server_from_file, install_openapi_detected}` |
-| `rust-mcp-sdk` | `rust-mcp-sdk` (`2.2+`) integration | `mcp_dock_lib_rs::rust_mcp_sdk::{install_detected, install_server_detected, for_server_details, for_server}` |
+| `rust-mcp-sdk` | `rust-mcp-sdk` (`2.x`) integration | `mcp_dock_lib_rs::rust_mcp_sdk::{install_detected, install_server_detected, for_server_details, for_server}` |
 | `usage-rmcp` | Automatic `usage-rs` KDL CLI spec to `rmcp` tool wrapper | `mcp_dock_lib_rs::usage_rmcp::UsageMcpServer` |
 | `tui` | Drop-in `ratatui` + `crossterm` interactive installer TUI (and headless `TuiState`) | `mcp_dock_lib_rs::tui::{run_installer_tui, TuiState, TuiOutcome}` |
 

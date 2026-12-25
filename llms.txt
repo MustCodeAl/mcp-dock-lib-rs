@@ -3,7 +3,7 @@
 > All-in-one Rust library (`mcp-dock-lib-rs`) for installing, syncing, verifying, auditing, repairing, and inspecting Model Context Protocol (MCP) servers across 46 native AI clients, unified `.agents/skills/` Agent Skills, versioned history/rollback, custom install paths, OS keychain secrets, Docker MCP Toolkit, 18 online web/workflow/SDK clients, OS registries, 19 external/terminal/decompiler bridges, reusable harnesses, and a local cross-agent collaboration hub.
 
 Repository: https://github.com/MustCodeAl/mcp-dock-lib-rs
-Version: `0.4.2` (Rust edition `2024`, MSRV `1.100`, MIT license)
+Version: `0.4.3` (Rust edition `2024`, MSRV `1.100`, MIT license)
 
 ## Docs
 
