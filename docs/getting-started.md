@@ -19,7 +19,6 @@ mcp-dock-lib-rs = "0.4"
 | `rmcp-router` | Composable router adapter for `rmcp-router` (`0.13+`) | `mcp_dock_lib_rs::rmcp_router::installer_router` |
 | `openapi` | OpenAPI 3.x to `rmcp` MCP server wrapper via `rmcp-openapi` (`0.32+`) | `mcp_dock_lib_rs::openapi::{server_from_value, server_from_file, install_openapi_detected}` |
 | `rust-mcp-sdk` | `rust-mcp-sdk` (`2.x`) integration | `mcp_dock_lib_rs::rust_mcp_sdk::{install_detected, install_server_detected, for_server_details, for_server}` |
-| `usage-rmcp` | Automatic `usage-rs` KDL CLI spec to `rmcp` tool wrapper | `mcp_dock_lib_rs::usage_rmcp::UsageMcpServer` |
 | `tui` | Drop-in `ratatui` + `crossterm` interactive installer TUI (and headless `TuiState`) | `mcp_dock_lib_rs::tui::{run_installer_tui, TuiState, TuiOutcome}` |
 
 ## 1-line install (core)
@@ -100,14 +99,9 @@ let reports = mcp_dock_lib_rs::rust_mcp_sdk::install_detected(&server_details, [
 let reports = mcp_dock_lib_rs::rust_mcp_sdk::install_server_detected(server.as_ref(), ["mcp"])?;
 ```
 
-## `usage-rs` to `rmcp` wrapper (`usage-rmcp`)
+## Companion crate for `usage-rs` CLIs
 
-Maps `usage-rs` KDL flags, choices, positional args, and `effect = read|write|destructive` annotations directly to `rmcp` JSON Schemas and `ToolAnnotations`:
-
-```rust
-let server = mcp_dock_lib_rs::usage_rmcp::UsageMcpServer::from_kdl(&MyCli::to_kdl(), "/path/to/my-cli")?;
-let reports = mcp_dock_lib_rs::rmcp::install_detected(&server, ["mcp"])?;
-```
+`mcp-dock-lib-rs` focuses strictly on installing, verifying, auditing, repairing, and syncing MCP servers (built with `rmcp`, `rust-mcp-sdk`, or any standalone binary). If you want to generate an MCP server from a `usage-rs` CLI specification, use the companion [`usage-mcp-bridge`](https://github.com/MustCodeAl/usage-mcp-bridge) crate and then register that server with `mcp_dock_lib_rs::rmcp::install_detected` or `mcp_dock_lib_rs::dock`.
 
 ## Protocols, ports, and install methods
 

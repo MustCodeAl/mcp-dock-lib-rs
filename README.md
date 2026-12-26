@@ -5,7 +5,7 @@
 [![MSRV 1.100](https://img.shields.io/badge/rustc-1.100+-lightgray.svg)](https://github.com/MustCodeAl/mcp-dock-lib-rs)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/MustCodeAl/mcp-dock-lib-rs/blob/main/LICENSE)
 
-Let your Rust MCP server install, verify, sync, and repair itself across 46 AI clients with one function call.
+Let your Rust MCP server (built with `rmcp`, `rust-mcp-sdk`, or any standalone binary) install, verify, sync, audit, and repair itself across 46 AI clients with one function call.
 
 Every AI editor and CLI stores MCP servers differently: different JSON root keys, TOML tables, YAML blocks, OS paths, or native `mcp add` subcommands. Instead of asking users to hand-edit config files for Cursor, Claude Code, VS Code, Codex, Antigravity, Windsurf, or Zed, call `mcp-dock-lib-rs` from your binary.
 
@@ -27,10 +27,14 @@ let (reports, checks) = dock("my-tool", ["mcp"])
     .install_and_verify_detected()?;
 ```
 
-If you already build on `rmcp`, enable `features = ["rmcp"]` and pass your `ServerHandler` directly:
+If you build your server with `rmcp` (`features = ["rmcp"]`) or `rust-mcp-sdk` (`features = ["rust-mcp-sdk"]`), pass your server metadata or handler directly:
 
 ```rust
+// rmcp ServerHandler:
 let reports = mcp_dock_lib_rs::rmcp::install_detected(&server, ["mcp"])?;
+
+// rust-mcp-sdk ServerDetails or running McpServer:
+let reports = mcp_dock_lib_rs::rust_mcp_sdk::install_detected(&server_details, ["mcp"])?;
 ```
 
 ## Core workflows
@@ -116,12 +120,13 @@ Every framework adapter and UI component is opt-in so your binary only compiles 
 | Feature | Purpose |
 | --- | --- |
 | `rmcp` | One-line `rmcp::ServerHandler` installer and embeddable `McpInstallerServer` (`MutationPolicy::ReadOnly` default) |
-| `rmcp-client` | Live stdio probing (`initialize` + `tools/list`) and tool calls via `TokioChildProcess` |
+| `rmcp-client` | Live stdio probing and inspection (`initialize`, `tools/list`, `resources/list`, `prompts/list`) via `TokioChildProcess` |
 | `rmcp-router` | Composable router adapter (`installer_router`) for `rmcp-router` |
 | `openapi` | Wrap an OpenAPI 3.x spec as an `rmcp` server via `rmcp-openapi` and install it |
 | `rust-mcp-sdk` | One-line install for `rust-mcp-sdk` (`2.x`) `ServerDetails` and running servers |
-| `usage-rmcp` | Turn a `usage-rs` KDL CLI spec into an `rmcp` server without a shell |
 | `tui` | Drop-in `ratatui` + `crossterm` interactive installer TUI (plus headless `TuiState`) |
+
+`mcp-dock-lib-rs` focuses strictly on installing, verifying, auditing, repairing, and syncing MCP client configurations. To generate an MCP server from a `usage-rs` CLI specification, use the standalone companion crate [`usage-mcp-bridge`](https://github.com/MustCodeAl/usage-mcp-bridge) and dock the resulting server with `mcp-dock-lib-rs`.
 
 Example with `rmcp` + `rmcp-client` probing:
 

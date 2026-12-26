@@ -1,5 +1,6 @@
 //! All-in-one Rust library (`mcp-dock-lib-rs`) for installing, syncing, verifying, auditing,
-//! repairing, and inspecting MCP servers across 46 AI clients (including Google Antigravity,
+//! repairing, and inspecting MCP servers (built with `rmcp`, `rust-mcp-sdk`, or any standalone
+//! binary) across 46 AI clients (including Google Antigravity,
 //! Claude Code, Claude Desktop, Codex, Cursor, VS Code, Visual Studio, Android Studio, JetBrains,
 //! Windsurf, Trae, Trae CN, Goose, Amazon Q, AnythingLLM, 5ire, Chatbox, Jan, LM Studio, Raycast,
 //! Warp, Charmbracelet Crush, oterm, Atlassian Rovo Dev, Zed, MCPHub Neovim, Hermes, and more),
@@ -30,7 +31,7 @@
 //! - **Health, secrets & safety**: [`doctor`] (`audit_all_clients`, `diagnose`, `doctor_fix`), [`secrets`] (`SecretRef`, OS keychain & owner-only secret files), [`error`] (`ErrorReport`, compiler-style excerpts), [`security`] (validation & redaction), [`integrity`] (rug-pull snapshots & prompt token budgets), [`backup`], [`diagnostics`], [`logging`].
 //! - **Ecosystem & platforms**: [`web_clients`] (18 remote web/workflow/SDK clients + Antigravity `serverUrl`), [`os_integrations`] (Windows `odr.exe`, macOS `launchd` / Xcode, Linux `systemd --user`), [`integrations`] (19 external/terminal/decompiler bridges), [`docker`], [`auth`].
 //! - **Generation & collaboration**: [`assets`], [`plugin_gen`], [`harness`], [`coop`] (local zero-dependency cross-agent hub `mcp_dock_hub.py`), [`macros`].
-//! - **Optional features**: `rmcp`, `rmcp-client` (MCP Inspector `inspect_entry` / `probe_entry` / `call_tool_spec`), `rmcp-router`, `openapi` (`rmcp-openapi`), `rust-mcp-sdk`, `usage-rmcp`, `tui`.
+//! - **Optional features**: `rmcp`, `rmcp-client` (MCP Inspector `inspect_entry` / `probe_entry`), `rmcp-router`, `openapi` (`rmcp-openapi`), `rust-mcp-sdk`, `tui`.
 
 #[path = "core/apply.rs"]
 pub mod apply;
@@ -141,10 +142,6 @@ pub use rmcp_router_integration as rmcp_router;
 pub mod rust_mcp_sdk_integration;
 #[cfg(feature = "rust-mcp-sdk")]
 pub use rust_mcp_sdk_integration as rust_mcp_sdk;
-
-#[cfg(feature = "usage-rmcp")]
-#[path = "adapters/usage_rmcp.rs"]
-pub mod usage_rmcp;
 
 pub use apply::{
     CHATBOX_CONFIG_WARNING, CLAUDE_DESKTOP_WARNING, Job, RAYCAST_CONFIG_WARNING, Scope, Task,
