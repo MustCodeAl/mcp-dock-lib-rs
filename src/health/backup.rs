@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, Task, perform, registered};
-use crate::client::Client;
-use crate::entry::Entry;
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx::{BACKUP_SUFFIX, backup_path};
-use crate::report::{ClientReport, Status};
+use crate::core::apply::{Job, Scope, Task, perform, registered};
+use crate::core::client::Client;
+use crate::core::entry::Entry;
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::report::{ClientReport, Status};
+use crate::storage::atomic::{BACKUP_SUFFIX, DryRunMode, backup_path};
 
 /// Backup strategy applied before modifying a client configuration file.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -141,10 +141,10 @@ pub enum BinaryInstallMethod {
 #[must_use]
 pub fn detect_binary_install_method(exe_path: &Path) -> BinaryInstallMethod {
     let text = exe_path.to_string_lossy();
-    if text.contains("/Cellar/")
-        || text.contains("/opt/homebrew/")
-        || text.contains("/home/linuxbrew/")
-    {
+    let is_linuxbrew = exe_path
+        .components()
+        .any(|c| c.as_os_str() == "linuxbrew" || c.as_os_str() == ".linuxbrew");
+    if text.contains("/Cellar/") || text.contains("/opt/homebrew/") || is_linuxbrew {
         BinaryInstallMethod::Homebrew
     } else if text.contains("/mise/installs/") || text.contains("/.local/share/mise/") {
         BinaryInstallMethod::Mise
@@ -164,7 +164,7 @@ pub fn upgrade_registered_entries(
     scope: Scope,
     names: &[String],
     new_command: &str,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Vec<ClientReport> {
     let mut reports = Vec::new();
     for &client in clients {
@@ -193,7 +193,7 @@ pub fn upgrade_registered_entries(
         let job = Job {
             env,
             scope,
-            dry_run,
+            dry_run: mode.is_dry_run(),
         };
         let task = Task::Install {
             entries: &to_upgrade,
@@ -219,8 +219,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::entry::LaunchSpec;
-    use crate::env::Os;
+    use crate::core::entry::LaunchSpec;
+    use crate::core::env::Os;
 
     #[test]
     fn backs_up_restores_and_upgrades_existing_entries_preserving_args() {
@@ -259,7 +259,7 @@ mod tests {
             Scope::User,
             &["demo".to_owned()],
             "/new/bin/demo",
-            false,
+            DryRunMode::Apply,
         );
         assert_eq!(upgraded.len(), 1);
         assert_eq!(upgraded[0].entries[0].status, Status::Replaced);

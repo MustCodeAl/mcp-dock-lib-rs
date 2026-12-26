@@ -11,12 +11,12 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::client::Client;
-use crate::env::{Env, Os};
-use crate::error::InstallError;
-use crate::external::quote;
-use crate::protocol::ServerTarget;
-use crate::security::{validate_endpoint_url, validate_safe_name};
+use crate::core::client::Client;
+use crate::core::env::{Env, Os};
+use crate::core::error::InstallError;
+use crate::core::external::quote;
+use crate::core::protocol::ServerTarget;
+use crate::health::security::{validate_endpoint_url, validate_safe_name};
 
 /// Detected OS-level MCP integration capabilities on the target machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

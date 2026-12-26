@@ -5,14 +5,20 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use super::client::{Client, Kind};
-use super::entry::{Decision, Entry, Existing, decide};
-use super::env::Env;
-use super::external::{Cmd, codex_has_mcp_commands};
-use super::jsonfile::{self, Op};
-use super::report::{ClientReport, EntryReport, InstallError, Preview, Problem, Status};
-use super::tomlfile;
-use super::yamlfile;
+use crate::storage::atomic::DryRunMode;
+use crate::storage::codec::{ConflictPolicy, StorageEntry, StorageOp};
+use crate::storage::{jsonfile, tomlfile, yamlfile};
+
+use crate::core::client::{Client, Kind};
+use crate::core::env::Env;
+use crate::core::external::{Cmd, codex_has_mcp_commands};
+use crate::core::report::{
+    ClientReport, EntryReport, InstallError, Preview, Problem, Status, apply_storage_result,
+    problem_from_storage,
+};
+use crate::core::spec::entry::{
+    Decision, Entry, Existing, OverwriteMode, decide, existing_from_storage,
+};
 
 /// Where a registration lives.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -33,23 +39,26 @@ impl Scope {
     }
 }
 
-/// What a command line asks for, shared by every client of the request.
+/// Execution context shared across clients in one install, uninstall, or repair request.
 #[derive(Clone, Copy, Debug)]
-pub struct Job<'a> {
-    /// The machine.
+pub struct InstallPlan<'a> {
+    /// Target machine environment.
     pub env: &'a Env,
-    /// User or project config.
+    /// User or project config scope.
     pub scope: Scope,
-    /// Show what would be done and change nothing.
+    /// Preview planned edits without modifying disk or running external commands.
     pub dry_run: bool,
 }
 
-/// What to do with the entries.
+/// Compatibility alias for [`InstallPlan`].
+pub type Job<'a> = InstallPlan<'a>;
+
+/// Action applied to one client's MCP registrations.
 #[derive(Clone, Copy, Debug)]
-pub enum Task<'a> {
+pub enum DockAction<'a> {
     /// Register `entries`.
     Install {
-        /// What to register.
+        /// Server entries to register.
         entries: &'a [Entry],
         /// Replace a different entry of the same name.
         force: bool,
@@ -59,15 +68,18 @@ pub enum Task<'a> {
         /// Registered server entry keys targeted for removal.
         names: &'a [String],
     },
-    /// Make the config hold `write`, replacing what is there under those names, and take the
-    /// entries called `remove` out, all in one read and one write of the file.
+    /// Make the config hold `write`, replacing what is there under those names, and remove
+    /// `remove`, all in one read and one write.
     Repair {
-        /// The entries that must be there, as they are to be.
+        /// Entries that must be present as specified.
         write: &'a [Entry],
-        /// The names of the entries to remove.
+        /// Names of entries to remove.
         remove: &'a [String],
     },
 }
+
+/// Compatibility alias for [`DockAction`].
+pub type Task<'a> = DockAction<'a>;
 
 /// Printed for Claude Desktop with every install and uninstall.
 pub const CLAUDE_DESKTOP_WARNING: &str = "the Claude app rewrites claude_desktop_config.json \
@@ -102,6 +114,11 @@ fn location(job: &Job<'_>, client: Client) -> Result<PathBuf, Problem> {
             ))
         }),
     }
+}
+
+/// Executes `action` against `client` according to `plan`.
+pub fn execute(plan: &InstallPlan<'_>, client: Client, action: &DockAction<'_>) -> ClientReport {
+    perform(plan, client, action)
 }
 
 /// Registers with `client`, or removes the registration, as `task` says.
@@ -153,12 +170,53 @@ pub fn registered(env: &Env, client: Client, scope: Scope) -> Result<Existing, I
             let Some(layout) = client.layout() else {
                 return Ok(Existing::new());
             };
-            jsonfile::read_existing(&path, &layout)
+            Ok(existing_from_storage(jsonfile::read_existing(
+                &path, &layout,
+            )?))
         }
-        Kind::Codex | Kind::Toml => tomlfile::read_existing(&path),
-        Kind::TomlArray => tomlfile::read_existing_array(&path),
-        Kind::Yaml => yamlfile::read_existing(&path),
-        Kind::GooseYaml => yamlfile::read_existing_with(&path, yamlfile::YamlSchema::Goose),
+        Kind::Codex | Kind::Toml => Ok(existing_from_storage(tomlfile::read_existing(&path)?)),
+        Kind::TomlArray => Ok(existing_from_storage(tomlfile::read_existing_array(&path)?)),
+        Kind::Yaml => Ok(existing_from_storage(yamlfile::read_existing(&path)?)),
+        Kind::GooseYaml => Ok(existing_from_storage(yamlfile::read_existing_with(
+            &path,
+            yamlfile::YamlSchema::Goose,
+        )?)),
+    }
+}
+
+fn storage_entries_for_task(task: &Task<'_>) -> Vec<StorageEntry> {
+    match *task {
+        Task::Install { entries, .. } => entries.iter().map(Entry::to_storage).collect(),
+        Task::Uninstall { .. } => Vec::new(),
+        Task::Repair { write, .. } => write.iter().map(Entry::to_storage).collect(),
+    }
+}
+
+fn build_storage_ops<'a>(task: &'a Task<'a>, owned: &'a [StorageEntry]) -> Vec<StorageOp<'a>> {
+    match *task {
+        Task::Install { force, .. } => {
+            let policy = if force {
+                ConflictPolicy::Overwrite
+            } else {
+                ConflictPolicy::Preserve
+            };
+            owned
+                .iter()
+                .map(|entry| StorageOp::Upsert { entry, policy })
+                .collect()
+        }
+        Task::Uninstall { names } => names
+            .iter()
+            .map(|name| StorageOp::Remove { name })
+            .collect(),
+        Task::Repair { remove, .. } => owned
+            .iter()
+            .map(|entry| StorageOp::Upsert {
+                entry,
+                policy: ConflictPolicy::Overwrite,
+            })
+            .chain(remove.iter().map(|name| StorageOp::Remove { name }))
+            .collect(),
     }
 }
 
@@ -172,24 +230,17 @@ fn json_client(
     let Some(layout) = client.layout() else {
         return;
     };
-    let ops: Vec<Op<'_>> = match *task {
-        Task::Install { entries, force } => entries
-            .iter()
-            .map(|entry| Op::Upsert { entry, force })
-            .collect(),
-        Task::Uninstall { names } => names.iter().map(|name| Op::Remove { name }).collect(),
-        Task::Repair { write, remove } => write
-            .iter()
-            .map(|entry| Op::Upsert { entry, force: true })
-            .chain(remove.iter().map(|name| Op::Remove { name }))
-            .collect(),
+    let owned = storage_entries_for_task(task);
+    let ops = build_storage_ops(task, &owned);
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
     };
-    match jsonfile::apply(path, &layout, &ops, job.dry_run) {
-        Ok(applied) => {
-            report.entries = applied.reports;
-            report.preview = applied.preview;
-        }
-        Err(mut problem) => {
+    match jsonfile::apply(path, &layout, &ops, mode) {
+        Ok(applied) => apply_storage_result(report, applied),
+        Err(problem) => {
+            let mut problem = problem_from_storage(problem);
             if client == Client::Vscode {
                 add_vscode_command(&mut problem, task);
             }
@@ -238,6 +289,39 @@ struct Step {
     cmds: Vec<Cmd>,
 }
 
+fn register_step(
+    existing: &Existing,
+    entry: &Entry,
+    overwrite: OverwriteMode,
+    add: &impl Fn(&Entry) -> Cmd,
+    remove: &impl Fn(&str) -> Cmd,
+) -> Step {
+    let (status, cmds) = match decide(existing.get(&entry.name), &entry.spec, overwrite) {
+        Decision::Add => (Status::Added, vec![add(entry)]),
+        Decision::Replace => (Status::Replaced, vec![remove(&entry.name), add(entry)]),
+        Decision::Unchanged => (Status::Unchanged, Vec::new()),
+        Decision::Conflict => (Status::Conflict, Vec::new()),
+    };
+    Step {
+        name: entry.name.clone(),
+        status,
+        cmds,
+    }
+}
+
+fn unregister_step(existing: &Existing, name: &str, remove: &impl Fn(&str) -> Cmd) -> Step {
+    let (status, cmds) = if existing.contains_key(name) {
+        (Status::Removed, vec![remove(name)])
+    } else {
+        (Status::Absent, Vec::new())
+    };
+    Step {
+        name: name.to_owned(),
+        status,
+        cmds,
+    }
+}
+
 /// The steps that bring the client from `existing` to what `task` asks for.
 fn plan_steps(
     task: &Task<'_>,
@@ -245,46 +329,33 @@ fn plan_steps(
     add: impl Fn(&Entry) -> Cmd,
     remove: impl Fn(&str) -> Cmd,
 ) -> Vec<Step> {
-    let register = |entry: &Entry, force: bool| {
-        let (status, cmds) = match decide(existing.get(&entry.name), &entry.spec, force) {
-            Decision::Add => (Status::Added, vec![add(entry)]),
-            Decision::Replace => (Status::Replaced, vec![remove(&entry.name), add(entry)]),
-            Decision::Unchanged => (Status::Unchanged, Vec::new()),
-            Decision::Conflict => (Status::Conflict, Vec::new()),
-        };
-        Step {
-            name: entry.name.clone(),
-            status,
-            cmds,
-        }
-    };
-    let unregister = |name: &String| {
-        if existing.contains_key(name) {
-            Step {
-                name: name.clone(),
-                status: Status::Removed,
-                cmds: vec![remove(name)],
-            }
-        } else {
-            Step {
-                name: name.clone(),
-                status: Status::Absent,
-                cmds: Vec::new(),
-            }
-        }
-    };
     match *task {
         Task::Install { entries, force } => {
-            entries.iter().map(|entry| register(entry, force)).collect()
+            let overwrite = if force {
+                OverwriteMode::Overwrite
+            } else {
+                OverwriteMode::Preserve
+            };
+            entries
+                .iter()
+                .map(|entry| register_step(existing, entry, overwrite, &add, &remove))
+                .collect()
         }
-        Task::Uninstall { names } => names.iter().map(unregister).collect(),
+        Task::Uninstall { names } => names
+            .iter()
+            .map(|name| unregister_step(existing, name, &remove))
+            .collect(),
         Task::Repair {
             write,
             remove: removals,
         } => write
             .iter()
-            .map(|entry| register(entry, true))
-            .chain(removals.iter().map(unregister))
+            .map(|entry| register_step(existing, entry, OverwriteMode::Overwrite, &add, &remove))
+            .chain(
+                removals
+                    .iter()
+                    .map(|name| unregister_step(existing, name, &remove)),
+            )
             .collect(),
     }
 }
@@ -361,7 +432,7 @@ fn claude_code(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientR
         return;
     };
     let existing = match jsonfile::read_existing(path, &layout) {
-        Ok(existing) => existing,
+        Ok(existing) => existing_from_storage(existing),
         Err(err) => {
             report.problem = Some(Problem::Failed(err.to_string()));
             return;
@@ -382,7 +453,7 @@ fn claude_code(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientR
                 "--scope".to_owned(),
                 scope.to_owned(),
                 entry.name.clone(),
-                layout.entry(&entry.spec).to_string(),
+                layout.encode_spec(&entry.spec.to_storage()).to_string(),
             ],
             cwd: cwd.clone(),
         },
@@ -406,49 +477,37 @@ fn claude_code(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientR
     drive(job, report, steps, "claude", presence);
 }
 
-fn toml_ops<'a>(task: &'a Task<'a>) -> Vec<tomlfile::Op<'a>> {
-    match *task {
-        Task::Install { entries, force } => entries
-            .iter()
-            .map(|entry| tomlfile::Op::Upsert { entry, force })
-            .collect(),
-        Task::Uninstall { names } => names
-            .iter()
-            .map(|name| tomlfile::Op::Remove { name })
-            .collect(),
-        Task::Repair { write, remove } => write
-            .iter()
-            .map(|entry| tomlfile::Op::Upsert { entry, force: true })
-            .chain(remove.iter().map(|name| tomlfile::Op::Remove { name }))
-            .collect(),
-    }
-}
-
 /// Writes `[mcp_servers.NAME]` tables into `path`.
 ///
 /// Grok Build's config is this format
 /// (<https://docs.x.ai/build/features/mcp-servers>), and so is Codex's when
 /// `codex mcp` is not available.
 fn write_toml(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
-    let ops = toml_ops(task);
-    match tomlfile::apply(path, &ops, job.dry_run) {
-        Ok(applied) => {
-            report.entries = applied.reports;
-            report.preview = applied.preview;
-        }
-        Err(problem) => report.problem = Some(problem),
+    let owned = storage_entries_for_task(task);
+    let ops = build_storage_ops(task, &owned);
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match tomlfile::apply(path, &ops, mode) {
+        Ok(applied) => apply_storage_result(report, applied),
+        Err(problem) => report.problem = Some(problem_from_storage(problem)),
     }
 }
 
 /// Writes `[[mcp_servers]]` array-of-tables entries into `path` (Mistral Vibe).
 fn write_toml_array(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
-    let ops = toml_ops(task);
-    match tomlfile::apply_array(path, &ops, job.dry_run) {
-        Ok(applied) => {
-            report.entries = applied.reports;
-            report.preview = applied.preview;
-        }
-        Err(problem) => report.problem = Some(problem),
+    let owned = storage_entries_for_task(task);
+    let ops = build_storage_ops(task, &owned);
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match tomlfile::apply_array(path, &ops, mode) {
+        Ok(applied) => apply_storage_result(report, applied),
+        Err(problem) => report.problem = Some(problem_from_storage(problem)),
     }
 }
 
@@ -460,13 +519,16 @@ fn write_yaml(
     report: &mut ClientReport,
     schema: yamlfile::YamlSchema,
 ) {
-    let ops = toml_ops(task);
-    match yamlfile::apply_with(path, &ops, job.dry_run, schema) {
-        Ok(applied) => {
-            report.entries = applied.reports;
-            report.preview = applied.preview;
-        }
-        Err(problem) => report.problem = Some(problem),
+    let owned = storage_entries_for_task(task);
+    let ops = build_storage_ops(task, &owned);
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match yamlfile::apply_with(path, &ops, mode, schema) {
+        Ok(applied) => apply_storage_result(report, applied),
+        Err(problem) => report.problem = Some(problem_from_storage(problem)),
     }
 }
 
@@ -482,7 +544,7 @@ fn codex(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport)
         return;
     };
     let existing = match tomlfile::read_existing(path) {
-        Ok(existing) => existing,
+        Ok(existing) => existing_from_storage(existing),
         Err(err) => {
             report.problem = Some(Problem::Failed(err.to_string()));
             return;

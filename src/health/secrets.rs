@@ -16,8 +16,8 @@ use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::InstallError;
-use crate::security::{looks_like_secret_value, validate_env_var_name, validate_safe_name};
+use super::security::{looks_like_secret_value, validate_env_var_name, validate_safe_name};
+use crate::core::error::InstallError;
 
 /// Source describing where an MCP server credential should be loaded from instead of writing a
 /// plaintext secret into a client configuration file.

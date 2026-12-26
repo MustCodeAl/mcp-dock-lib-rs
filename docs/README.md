@@ -1,12 +1,12 @@
 # mcp-dock-lib-rs Documentation
 
-`mcp-dock-lib-rs` lets any Rust MCP server or CLI install, inspect, audit, repair, and probe MCP configurations across the ecosystem with a few lines of code.
+`mcp-dock-lib-rs` lets any Rust MCP server (built with `rmcp`, `rust-mcp-sdk`, or any standalone binary) install, inspect, sync, audit, and repair MCP configurations across the ecosystem with a few lines of code.
 
 ## Guides
 
 | Guide | What it covers |
 | --- | --- |
-| [Getting Started](getting-started.md) | `Cargo.toml` setup, optional feature flags, 1-line `dock(...)`, declarative macros, `rmcp`, `rmcp-router`, `openapi` (`rmcp-openapi`), `rust-mcp-sdk`, `usage-rmcp`, and `tui`. |
+| [Getting Started](getting-started.md) | `Cargo.toml` setup, `prelude`, `Dock` / `Dockable` / `ClientSet` / `DockSummary`, declarative macros (`dock!`, `dock_install!`, `dock_server!`, `dock_audit!`), optional features (`rmcp`, `rmcp-router`, `openapi`, `rust-mcp-sdk`, `tui`). |
 | [Supported Clients](clients.md) | Every verified native client (46 total, including Google Antigravity, Trae, Trae CN, Warp, Crush, oterm, Rovo Dev), multi-platform path lookup (`client_config_path`, `install_to_path`), Docker MCP Toolkit, and 18 online web/workflow/SDK clients. |
 | [Audit, Errors, Security & Integrity](audit-errors-and-security.md) | Post-install verification (`verify_install`, `install_and_verify_detected`), zero-config `audit_all_clients`, OS keychain & `${ENV_VAR}` secret management (`secrets`), `diagnose`/`doctor_fix`, compiler-style `ErrorReport`, secret redaction, atomic `0o600` writes, backup/restore, tool integrity snapshots, and token budgets. |
 | [OS Integrations & External Bridges](os-and-bridges.md) | Windows `odr.exe`, macOS `launchd` / Xcode `xcrun mcpbridge`, Linux `systemd --user`, `iTerm2`, `Zellij`, `Tabby`, `Windows Terminal`, `tmux/termcp`, `Continue.dev`, `Emacs`, `Cherry Studio`, `Msty`, and 9 reverse-engineering / decompiler bridges (`Ghidra`, `IDA`, `Binary Ninja`, `Radare2`, `iaito`, `Rizin`, `Cutter`, `JADX`, `Frida`). |

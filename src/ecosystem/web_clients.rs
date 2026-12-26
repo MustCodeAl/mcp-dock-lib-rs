@@ -7,9 +7,10 @@
 
 use serde::Serialize;
 
-use crate::auth::{AuthKind, generate_auth_setup};
-use crate::client::Client;
-use crate::protocol::ServerTarget;
+use crate::core::client::Client;
+use crate::core::protocol::ServerTarget;
+
+use super::auth::{AuthKind, generate_auth_setup};
 
 /// Whether a network MCP server runs locally (self-hosted) or on a remote host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -173,25 +174,52 @@ pub struct WebClientSetup {
     pub docs_url: &'static str,
 }
 
-/// Builds a local self-hosted [`ServerTarget`] bound to `host:port` (HTTP or WebSocket).
+/// URL scheme used by [`local_self_hosted_http`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HttpScheme {
+    /// Plain `http://` (typically for loopback development).
+    #[default]
+    Http,
+    /// Encrypted `https://`.
+    Https,
+}
+
+/// Remote network transport protocol used by [`remote_server`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RemoteTransport {
+    /// Streamable HTTP / HTTPS MCP transport.
+    #[default]
+    StreamableHttp,
+    /// WebSocket (`ws://` / `wss://`) MCP transport.
+    WebSocket,
+}
+
+/// Builds a local self-hosted [`ServerTarget`] bound to `host:port` using `scheme`.
 #[must_use]
-pub fn local_self_hosted_http(host: &str, port: u16, path: &str, use_tls: bool) -> ServerTarget {
-    let scheme = if use_tls { "https" } else { "http" };
+pub fn local_self_hosted_http(
+    host: &str,
+    port: u16,
+    path: &str,
+    scheme: HttpScheme,
+) -> ServerTarget {
+    let scheme_str = match scheme {
+        HttpScheme::Http => "http",
+        HttpScheme::Https => "https",
+    };
     let normalized = if path.starts_with('/') {
         path.to_owned()
     } else {
         format!("/{path}")
     };
-    ServerTarget::streamable_http(format!("{scheme}://{host}:{port}{normalized}"))
+    ServerTarget::streamable_http(format!("{scheme_str}://{host}:{port}{normalized}"))
 }
 
 /// Builds a remote HTTPS or WSS [`ServerTarget`] from a full endpoint URL.
 #[must_use]
-pub fn remote_server(url: impl Into<String>, use_websocket: bool) -> ServerTarget {
-    if use_websocket {
-        ServerTarget::websocket(url)
-    } else {
-        ServerTarget::streamable_http(url)
+pub fn remote_server(url: impl Into<String>, transport: RemoteTransport) -> ServerTarget {
+    match transport {
+        RemoteTransport::StreamableHttp => ServerTarget::streamable_http(url),
+        RemoteTransport::WebSocket => ServerTarget::websocket(url),
     }
 }
 
@@ -481,5 +509,24 @@ mod tests {
         }
         let agy = antigravity_remote_setup("demo", "https://mcp.example.com/mcp", &AuthKind::None);
         assert!(agy.contains("\"serverUrl\": \"https://mcp.example.com/mcp\""));
+
+        let local_http = local_self_hosted_http("127.0.0.1", 8931, "mcp", HttpScheme::Http);
+        let local_https = local_self_hosted_http("127.0.0.1", 8931, "/mcp", HttpScheme::Https);
+        assert!(matches!(
+            local_http,
+            ServerTarget::StreamableHttp { ref url, .. } if url == "http://127.0.0.1:8931/mcp"
+        ));
+        assert!(matches!(
+            local_https,
+            ServerTarget::StreamableHttp { ref url, .. } if url == "https://127.0.0.1:8931/mcp"
+        ));
+
+        let ws = remote_server("wss://mcp.example.com/ws", RemoteTransport::WebSocket);
+        let http = remote_server(
+            "https://mcp.example.com/mcp",
+            RemoteTransport::StreamableHttp,
+        );
+        assert!(matches!(ws, ServerTarget::WebSocket { .. }));
+        assert!(matches!(http, ServerTarget::StreamableHttp { .. }));
     }
 }

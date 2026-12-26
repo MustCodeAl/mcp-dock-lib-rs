@@ -1,7 +1,14 @@
 //! Security validation helpers protecting configs, headers, URLs, and names from injection,
 //! path traversal, accidental secret leakage, and insecure cleartext remote endpoints.
 
-use crate::error::InstallError;
+use crate::core::error::InstallError;
+use crate::storage::redact::{
+    check_endpoint_url, check_env_var_name, check_header, check_safe_name,
+};
+
+pub use crate::storage::redact::{
+    escape_quoted_scalar, is_insecure_remote_url, looks_like_secret_value, redact_secrets,
+};
 
 /// Validates a server entry or asset name against path traversal and control-character injection.
 ///
@@ -9,18 +16,7 @@ use crate::error::InstallError;
 /// Returns [`InstallError::ConfigRead`] if `name` is empty or contains characters outside
 /// ASCII alphanumeric, `-`, and `_`.
 pub fn validate_safe_name(name: &str) -> Result<(), InstallError> {
-    let ok = !name.is_empty()
-        && name.len() <= 128
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if ok {
-        Ok(())
-    } else {
-        Err(InstallError::ConfigRead(format!(
-            "unsafe identifier `{name}`: use 1..=128 ASCII letters, digits, `-`, or `_`"
-        )))
-    }
+    check_safe_name(name).map_err(Into::into)
 }
 
 /// Validates an environment variable name so callers cannot accidentally pass a literal secret
@@ -30,21 +26,7 @@ pub fn validate_safe_name(name: &str) -> Result<(), InstallError> {
 /// Returns [`InstallError::ConfigRead`] if `var_name` is empty, starts with a digit, or contains
 /// non-`[A-Z0-9_]` characters.
 pub fn validate_env_var_name(var_name: &str) -> Result<(), InstallError> {
-    let mut chars = var_name.chars();
-    let Some(first) = chars.next() else {
-        return Err(InstallError::ConfigRead(
-            "environment variable name cannot be empty".to_owned(),
-        ));
-    };
-    let valid_first = first.is_ascii_alphabetic() || first == '_';
-    let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if valid_first && valid_rest {
-        Ok(())
-    } else {
-        Err(InstallError::ConfigRead(format!(
-            "invalid environment variable name `{var_name}` (pass a variable name like `MY_MCP_TOKEN`, not a raw secret)"
-        )))
-    }
+    check_env_var_name(var_name).map_err(Into::into)
 }
 
 /// Validates an HTTP header name/value pair against CRLF/control-character injection.
@@ -52,21 +34,7 @@ pub fn validate_env_var_name(var_name: &str) -> Result<(), InstallError> {
 /// # Errors
 /// Returns [`InstallError::ConfigRead`] if the header name or value contains control characters.
 pub fn validate_header(name: &str, value: &str) -> Result<(), InstallError> {
-    if name.is_empty()
-        || name
-            .chars()
-            .any(|c| c.is_ascii_control() || c == ':' || c == ' ')
-    {
-        return Err(InstallError::ConfigRead(format!(
-            "invalid HTTP header name `{name}`"
-        )));
-    }
-    if value.chars().any(|c| c == '\r' || c == '\n' || c == '\0') {
-        return Err(InstallError::ConfigRead(format!(
-            "HTTP header `{name}` contains forbidden control characters"
-        )));
-    }
-    Ok(())
+    check_header(name, value).map_err(Into::into)
 }
 
 /// Validates a remote MCP endpoint URL: requires `http://`, `https://`, `ws://`, or `wss://`,
@@ -76,69 +44,8 @@ pub fn validate_header(name: &str, value: &str) -> Result<(), InstallError> {
 /// Returns [`InstallError::ConfigRead`] if the URL is malformed, uses an unsafe scheme, embeds
 /// credentials, or contains control characters.
 pub fn validate_endpoint_url(url: &str) -> Result<(), InstallError> {
-    if url.is_empty()
-        || url
-            .chars()
-            .any(|c| c.is_ascii_control() || c.is_whitespace())
-    {
-        return Err(InstallError::ConfigRead(format!(
-            "invalid MCP endpoint URL `{url}`"
-        )));
-    }
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return Err(InstallError::ConfigRead(format!(
-            "MCP endpoint URL `{url}` must include a scheme (`https://`, `http://`, `wss://`, or `ws://`)"
-        )));
-    };
-    if !matches!(scheme, "https" | "http" | "wss" | "ws") {
-        return Err(InstallError::ConfigRead(format!(
-            "unsupported MCP URL scheme `{scheme}`; expected https, http, wss, or ws"
-        )));
-    }
-    let authority = rest.split('/').next().unwrap_or(rest);
-    if authority.is_empty() {
-        return Err(InstallError::ConfigRead(format!(
-            "MCP endpoint URL `{url}` is missing a host"
-        )));
-    }
-    if authority.contains('@') {
-        return Err(InstallError::ConfigRead(
-            "MCP endpoint URL must not embed credentials (`user:pass@host`); use AuthKind/headers with `${ENV_VAR}` instead".to_owned(),
-        ));
-    }
-    Ok(())
+    check_endpoint_url(url).map_err(Into::into)
 }
-
-/// Returns `true` when `url` uses cleartext `http://` or `ws://` for a non-loopback host.
-#[must_use]
-pub fn is_insecure_remote_url(url: &str) -> bool {
-    let cleartext = url.starts_with("http://") || url.starts_with("ws://");
-    let loopback =
-        url.contains("://127.0.0.1") || url.contains("://localhost") || url.contains("://[::1]");
-    cleartext && !loopback
-}
-
-/// Escapes control characters and quotes for safe single-line double-quoted YAML/TOML scalars.
-#[must_use]
-pub fn escape_quoted_scalar(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-pub use crate::redact::{looks_like_secret_value, redact_secrets};
 
 /// Returns `true` when `command` + `args` invoke a shell interpreter string (`sh -c`, `cmd /c`, etc.).
 #[must_use]

@@ -75,6 +75,36 @@ fn value_end(bytes: &[u8], i: usize) -> usize {
     }
 }
 
+/// Splits nested JSON key paths (e.g. `mcp.servers`) while keeping literal dotted keys
+/// (such as Amp's `amp.mcpServers`) intact.
+pub(crate) fn key_segments(key: &str) -> Vec<&str> {
+    if key == "amp.mcpServers" {
+        vec![key]
+    } else {
+        key.split('.').collect()
+    }
+}
+
+fn parse_next_member(text: &str, bytes: &[u8], start: usize) -> Option<(Member, usize)> {
+    let key_end = string_end(bytes, start);
+    let key: String = serde_json::from_str(text.get(start..key_end)?).ok()?;
+    let colon = skip_white(bytes, key_end);
+    if bytes.get(colon) != Some(&b':') {
+        return None;
+    }
+    let value_start = skip_white(bytes, colon + 1);
+    let value_end = value_end(bytes, value_start);
+    Some((
+        Member {
+            key,
+            key_start: start,
+            value_start,
+            value_end,
+        },
+        skip_white(bytes, value_end),
+    ))
+}
+
 /// The members of the object that opens at `open`, and the index of its closing brace; `None`
 /// when `open` is not an object.
 fn members(text: &str, open: usize) -> Option<(Vec<Member>, usize)> {
@@ -90,26 +120,11 @@ fn members(text: &str, open: usize) -> Option<(Vec<Member>, usize)> {
             b'"' => {}
             _ => return None,
         }
-        let key_start = i;
-        let key_end = string_end(bytes, i);
-        let key: String = serde_json::from_str(text.get(key_start..key_end)?).ok()?;
-        i = skip_white(bytes, key_end);
-        if bytes.get(i) != Some(&b':') {
-            return None;
-        }
-        i = skip_white(bytes, i + 1);
-        let value_start = i;
-        let end = value_end(bytes, i);
-        out.push(Member {
-            key,
-            key_start,
-            value_start,
-            value_end: end,
-        });
-        i = skip_white(bytes, end);
-        match bytes.get(i)? {
-            b',' => i = skip_white(bytes, i + 1),
-            b'}' => {}
+        let (member, next) = parse_next_member(text, bytes, i)?;
+        out.push(member);
+        match bytes.get(next)? {
+            b',' => i = skip_white(bytes, next + 1),
+            b'}' => i = next,
             _ => return None,
         }
     }
@@ -257,7 +272,7 @@ struct Servers {
 
 /// Where the target servers object lives, or the deepest existing ancestor when a segment is
 /// missing.
-enum ServerTarget {
+enum JsonContainerTarget {
     Found(Servers),
     Missing {
         parent_open: usize,
@@ -267,13 +282,13 @@ enum ServerTarget {
 
 /// Navigates dot-separated `key` segments from the root object. Returns `None` when `text` is
 /// not a JSON object or any existing segment along `key` holds something other than an object.
-fn locate_target(text: &str, key: &str) -> Option<ServerTarget> {
-    let segments: Vec<&str> = crate::client::key_segments(key);
+fn locate_target(text: &str, key: &str) -> Option<JsonContainerTarget> {
+    let segments: Vec<&str> = key_segments(key);
     let mut current_open = skip_white(text.as_bytes(), 0);
     for (idx, seg) in segments.iter().enumerate() {
         let (list, _) = members(text, current_open)?;
         let Some(pos) = list.iter().rposition(|m| m.key == *seg) else {
-            return Some(ServerTarget::Missing {
+            return Some(JsonContainerTarget::Missing {
                 parent_open: current_open,
                 missing_path: segments[idx..].iter().map(|s| (*s).to_owned()).collect(),
             });
@@ -281,7 +296,7 @@ fn locate_target(text: &str, key: &str) -> Option<ServerTarget> {
         let open = list[pos].value_start;
         if idx + 1 == segments.len() {
             let (inner_list, _) = members(text, open)?;
-            return Some(ServerTarget::Found(Servers {
+            return Some(JsonContainerTarget::Found(Servers {
                 open,
                 list: inner_list,
             }));
@@ -304,7 +319,7 @@ pub(crate) fn upsert(
     unit: &str,
 ) -> Option<String> {
     match locate_target(text, key)? {
-        ServerTarget::Missing {
+        JsonContainerTarget::Missing {
             parent_open,
             missing_path,
         } => {
@@ -319,7 +334,7 @@ pub(crate) fn upsert(
             }
             insert_member(text, parent_open, first, &val, unit)
         }
-        ServerTarget::Found(Servers { open, list }) => {
+        JsonContainerTarget::Found(Servers { open, list }) => {
             match list.iter().rposition(|m| m.key == name) {
                 Some(i) => {
                     let member = &list[i];
@@ -346,7 +361,7 @@ pub(crate) fn upsert(
 ///
 /// `None` when `text` is not a JSON object or a segment along `key` is not an object.
 pub(crate) fn remove(text: &str, key: &str, name: &str) -> Option<String> {
-    let ServerTarget::Found(Servers { open, list }) = locate_target(text, key)? else {
+    let JsonContainerTarget::Found(Servers { open, list }) = locate_target(text, key)? else {
         return Some(text.to_owned());
     };
     let Some(i) = list.iter().rposition(|m| m.key == name) else {

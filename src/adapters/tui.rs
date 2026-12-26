@@ -28,14 +28,26 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
 
-use crate::apply::Scope;
-use crate::client::Client;
-use crate::doctor::{DoctorReport, diagnose, doctor_fix};
-use crate::entry::Entry;
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::protocol::{InstallMethod, InstallOptions, Protocol, ServerTarget, install_target};
-use crate::report::ClientReport;
+use crate::core::apply::Scope;
+use crate::core::client::Client;
+use crate::core::entry::Entry;
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::protocol::{
+    InstallMethod, InstallOptions, Protocol, ServerTarget, install_target,
+};
+use crate::core::report::ClientReport;
+use crate::health::doctor::{DoctorReport, RepairMode, diagnose, doctor_fix};
+
+/// Action executed when running doctor checks from the interactive TUI.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DoctorAction {
+    /// Inspect registrations without modifying disk.
+    #[default]
+    Diagnose,
+    /// Inspect registrations and apply automatic repairs.
+    Fix,
+}
 
 /// Result returned when the user exits [`run_installer_tui`].
 #[derive(Clone, Debug)]
@@ -178,8 +190,8 @@ impl TuiState {
             .collect()
     }
 
-    /// Runs [`diagnose`] (or [`doctor_fix`] when `fix_now` is `true`) for stdio targets.
-    pub fn run_doctor(&mut self, env: &Env, fix_now: bool) {
+    /// Runs [`diagnose`] or [`doctor_fix`] according to `action` for stdio targets.
+    pub fn run_doctor(&mut self, env: &Env, action: DoctorAction) {
         let ServerTarget::Stdio { spec, .. } = &self.target else {
             self.status_line = "Doctor repair currently inspects stdio binary targets.".to_owned();
             return;
@@ -189,12 +201,9 @@ impl TuiState {
             spec: spec.clone(),
         }];
         let clients: Vec<Client> = self.selected_clients();
-        let report = if fix_now {
-            doctor_fix(
-                env, &clients, self.scope, &desired, /* dry_run = */ false,
-            )
-        } else {
-            diagnose(env, &clients, self.scope, &desired)
+        let report = match action {
+            DoctorAction::Fix => doctor_fix(env, &clients, self.scope, &desired, RepairMode::Apply),
+            DoctorAction::Diagnose => diagnose(env, &clients, self.scope, &desired),
         };
         self.status_line = format!(
             "Doctor: {} ok, {} warnings, {} errors, {} fixed.",
@@ -314,8 +323,8 @@ fn event_loop(
             KeyCode::Char('n') => state.select_none(),
             KeyCode::Char('m') => state.cycle_method(),
             KeyCode::Char('s') => state.toggle_scope(),
-            KeyCode::Char('d') => state.run_doctor(env, /* fix_now = */ false),
-            KeyCode::Char('f') => state.run_doctor(env, /* fix_now = */ true),
+            KeyCode::Char('d') => state.run_doctor(env, DoctorAction::Diagnose),
+            KeyCode::Char('f') => state.run_doctor(env, DoctorAction::Fix),
             KeyCode::Enter => {
                 let reports = state.apply(env)?;
                 return Ok(TuiOutcome {
@@ -431,7 +440,7 @@ const fn protocol_label(protocol: Protocol) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::Os;
+    use crate::core::env::Os;
 
     #[test]
     fn tui_state_toggles_cycles_and_applies_hermetically() {
@@ -453,7 +462,7 @@ mod tests {
 
         let reports = state.apply(&env).unwrap();
         assert!(!reports.is_empty());
-        state.run_doctor(&env, false);
+        state.run_doctor(&env, DoctorAction::Diagnose);
         assert!(state.last_doctor.is_some());
     }
 }

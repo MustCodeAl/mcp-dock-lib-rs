@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::assets::{CompanionAsset, CompanionKind};
-use crate::client::Client;
-use crate::error::InstallError;
-use crate::fsx;
-use crate::protocol::ServerTarget;
+use crate::core::client::Client;
+use crate::core::error::InstallError;
+use crate::core::protocol::ServerTarget;
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::assets::{CompanionAsset, CompanionKind};
 
 /// Target AI plugin ecosystem for [`generate_plugin_bundle`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -74,7 +75,7 @@ pub fn generate_plugin_bundle(
     out_dir: &Path,
     spec: &PluginBundleSpec,
     target: PluginTarget,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<PluginBundleReport, InstallError> {
     let mut planned: Vec<(PathBuf, String)> = Vec::new();
     let targets: &[PluginTarget] = match target {
@@ -161,7 +162,7 @@ pub fn generate_plugin_bundle(
 
     let mut files = Vec::with_capacity(planned.len());
     for (path, content) in planned {
-        if !dry_run {
+        if !mode.is_dry_run() {
             fsx::replace(&path, content.as_bytes()).map_err(|source| InstallError::Io {
                 path: Some(path.clone()),
                 context: "cannot write plugin bundle file".to_owned(),
@@ -170,7 +171,7 @@ pub fn generate_plugin_bundle(
         }
         files.push(GeneratedFile {
             path,
-            written: !dry_run,
+            written: !mode.is_dry_run(),
         });
     }
 
@@ -248,7 +249,9 @@ mod tests {
                 ),
             ],
         };
-        let report = generate_plugin_bundle(dir.path(), &spec, PluginTarget::All, false).unwrap();
+        let report =
+            generate_plugin_bundle(dir.path(), &spec, PluginTarget::All, DryRunMode::Apply)
+                .unwrap();
         assert!(report.files.len() >= 10);
         assert!(dir.path().join(".antigravity-plugin/plugin.json").exists());
         assert!(dir.path().join(".claude-plugin/plugin.json").exists());

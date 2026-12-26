@@ -11,15 +11,16 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, Task, perform};
-use crate::assets::{CompanionAsset, CompanionKind, install_companions};
-use crate::client::Client;
-use crate::entry::{Entry, LaunchSpec};
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx;
-use crate::report::ClientReport;
-use crate::security::validate_safe_name;
+use crate::core::apply::{Job, Scope, Task, perform};
+use crate::core::client::Client;
+use crate::core::entry::{Entry, LaunchSpec};
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::report::ClientReport;
+use crate::health::security::validate_safe_name;
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::assets::{CompanionAsset, CompanionKind, install_companions};
 
 /// Specification for generating and installing a local cross-agent collaboration hub.
 #[derive(Clone, Debug)]
@@ -77,11 +78,11 @@ pub struct CoopHubInstallReport {
 pub fn generate_coop_hub(
     out_dir: &Path,
     spec: &CoopHubSpec,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<CoopHubReport, InstallError> {
     validate_safe_name(&spec.server_name)?;
     let script_path = out_dir.join("mcp_dock_hub.py");
-    if !dry_run {
+    if !mode.is_dry_run() {
         let code = render_hub_python(spec.lock_ttl_secs);
         fsx::replace(&script_path, code.as_bytes()).map_err(|source| InstallError::Io {
             path: Some(script_path.clone()),
@@ -102,7 +103,7 @@ pub fn generate_coop_hub(
     Ok(CoopHubReport {
         script_path,
         state_dir: spec.state_dir.clone(),
-        written: !dry_run,
+        written: !mode.is_dry_run(),
     })
 }
 
@@ -117,9 +118,9 @@ pub fn install_coop_hub(
     scope: Scope,
     spec: &CoopHubSpec,
     out_dir: &Path,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<CoopHubInstallReport, InstallError> {
-    let hub = generate_coop_hub(out_dir, spec, dry_run)?;
+    let hub = generate_coop_hub(out_dir, spec, mode)?;
     let mut env_vars = std::collections::BTreeMap::new();
     env_vars.insert(
         "MCP_DOCK_HUB_DIR".to_owned(),
@@ -140,7 +141,7 @@ pub fn install_coop_hub(
     let job = Job {
         env,
         scope,
-        dry_run,
+        dry_run: mode.is_dry_run(),
     };
     let task = Task::Install {
         entries: std::slice::from_ref(&entry),
@@ -160,7 +161,7 @@ pub fn install_coop_hub(
         );
         let asset =
             CompanionAsset::from_inline(CompanionKind::Instruction, &spec.server_name, instruction);
-        install_companions(env, clients, scope, &[asset], dry_run)?;
+        install_companions(env, clients, scope, &[asset], mode)?;
     }
     Ok(CoopHubInstallReport {
         hub,
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn generates_hub_script_and_installs_across_clients() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let env = Env::rooted(dir.path(), crate::env::Os::Mac);
+        let env = Env::rooted(dir.path(), crate::core::env::Os::Mac);
         let state_dir = dir.path().join(".mcp-hub");
         let spec = CoopHubSpec::new("agent-hub", &state_dir);
         let installed = install_coop_hub(
@@ -445,7 +446,7 @@ mod tests {
             Scope::User,
             &spec,
             &dir.path().join("hub"),
-            false,
+            DryRunMode::Apply,
         )
         .expect("install hub");
         assert!(installed.hub.script_path.exists());

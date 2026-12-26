@@ -1,9 +1,12 @@
 //! Copy-paste configuration snippet rendering for any [`Client`] and slice of [`Entry`] values.
 
-use crate::client::{Client, Kind};
-use crate::entry::Entry;
-use crate::external::quote;
-use crate::jsonfile;
+use crate::storage::codec::StorageEntry;
+use crate::storage::redact::escape_quoted_scalar;
+use crate::storage::{jsonfile, yamlfile};
+
+use crate::core::client::{Client, Kind};
+use crate::core::external::quote;
+use crate::core::spec::entry::Entry;
 
 /// Renders a ready-to-paste configuration snippet for `client` containing `entries`.
 ///
@@ -14,9 +17,11 @@ use crate::jsonfile;
 pub fn render_snippet(client: Client, entries: &[Entry]) -> String {
     let refs: Vec<&Entry> = entries.iter().collect();
     match client.kind() {
-        Kind::Json => client
-            .layout()
-            .map_or_else(String::new, |layout| jsonfile::snippet(&layout, &refs)),
+        Kind::Json => client.layout().map_or_else(String::new, |layout| {
+            let owned: Vec<StorageEntry> = entries.iter().map(Entry::to_storage).collect();
+            let srefs: Vec<&StorageEntry> = owned.iter().collect();
+            jsonfile::snippet(&layout, &srefs)
+        }),
         Kind::ClaudeCli => render_claude_cli_snippet(&refs),
         Kind::Codex => {
             let mut out = render_codex_cli_snippet(&refs);
@@ -28,7 +33,11 @@ pub fn render_snippet(client: Client, entries: &[Entry]) -> String {
         Kind::Toml => render_toml_table_snippet(&refs),
         Kind::TomlArray => render_toml_array_snippet(&refs),
         Kind::Yaml => render_yaml_snippet(&refs),
-        Kind::GooseYaml => crate::yamlfile::snippet_with(&refs, crate::yamlfile::YamlSchema::Goose),
+        Kind::GooseYaml => {
+            let owned: Vec<StorageEntry> = entries.iter().map(Entry::to_storage).collect();
+            let srefs: Vec<&StorageEntry> = owned.iter().collect();
+            yamlfile::snippet_with(&srefs, yamlfile::YamlSchema::Goose)
+        }
     }
 }
 
@@ -73,7 +82,7 @@ fn render_codex_cli_snippet(entries: &[&Entry]) -> String {
 }
 
 fn toml_string(value: &str) -> String {
-    crate::security::escape_quoted_scalar(value)
+    escape_quoted_scalar(value)
 }
 
 fn toml_key(key: &str) -> String {
@@ -153,7 +162,7 @@ fn render_toml_array_snippet(entries: &[&Entry]) -> String {
 }
 
 fn yaml_quote(value: &str) -> String {
-    crate::security::escape_quoted_scalar(value)
+    escape_quoted_scalar(value)
 }
 
 fn render_yaml_snippet(entries: &[&Entry]) -> String {
@@ -191,7 +200,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::entry::LaunchSpec;
+    use crate::core::entry::LaunchSpec;
 
     fn sample_entry() -> Entry {
         Entry {

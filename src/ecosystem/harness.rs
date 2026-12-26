@@ -6,13 +6,15 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::client::Client;
-use crate::error::InstallError;
-use crate::fsx;
-use crate::os_integrations::{generate_launchd_plist, generate_systemd_user_unit};
-use crate::plugin_gen::GeneratedFile;
-use crate::protocol::ServerTarget;
-use crate::security::validate_safe_name;
+use crate::core::client::{Client, Kind};
+use crate::core::error::InstallError;
+use crate::core::external::quote;
+use crate::core::protocol::ServerTarget;
+use crate::health::security::{escape_quoted_scalar, validate_safe_name};
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::os_integrations::{generate_launchd_plist, generate_systemd_user_unit};
+use super::plugin_gen::GeneratedFile;
 
 /// Preset tailoring the default policy, clients, and companion artifacts of a generated harness.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -121,7 +123,7 @@ pub struct HarnessReport {
 pub fn generate_harness(
     out_dir: &Path,
     spec: &HarnessSpec,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<HarnessReport, InstallError> {
     validate_safe_name(&spec.name)?;
     for (srv_name, _) in &spec.servers {
@@ -139,8 +141,8 @@ pub fn generate_harness(
     // 1. Canonical harness manifest (mcp-dock.harness.toml)
     let mut toml_out = format!(
         "[harness]\nname = {}\nversion = {}\npreset = {:?}\nclients = [{}]\n",
-        crate::security::escape_quoted_scalar(&spec.name),
-        crate::security::escape_quoted_scalar(&spec.version),
+        escape_quoted_scalar(&spec.name),
+        escape_quoted_scalar(&spec.version),
         format!("{:?}", spec.preset).to_ascii_lowercase(),
         clients
             .iter()
@@ -187,12 +189,10 @@ pub fn generate_harness(
             combined.push('\n');
         }
         let ext = match client.kind() {
-            crate::client::Kind::Toml
-            | crate::client::Kind::TomlArray
-            | crate::client::Kind::Codex => "toml",
-            crate::client::Kind::Yaml | crate::client::Kind::GooseYaml => "yaml",
-            crate::client::Kind::ClaudeCli => "sh",
-            crate::client::Kind::Json => "json",
+            Kind::Toml | Kind::TomlArray | Kind::Codex => "toml",
+            Kind::Yaml | Kind::GooseYaml => "yaml",
+            Kind::ClaudeCli => "sh",
+            Kind::Json => "json",
         };
         planned.push((
             out_dir
@@ -233,7 +233,7 @@ pub fn generate_harness(
         {
             verify.push_str(&format!(
                 "test -e {} || {{ echo \"missing binary for {srv_name}: {}\" >&2; exit 1; }}\n",
-                crate::external::quote(&launch.command),
+                quote(&launch.command),
                 launch.command
             ));
         }
@@ -268,7 +268,7 @@ pub fn generate_harness(
             if let ServerTarget::Stdio { spec: launch, .. } = target {
                 let cmd_str = std::iter::once(launch.command.as_str())
                     .chain(launch.args.iter().map(String::as_str))
-                    .map(crate::external::quote)
+                    .map(quote)
                     .collect::<Vec<_>>()
                     .join(" ");
                 bridges.push_str(&format!(
@@ -281,7 +281,7 @@ pub fn generate_harness(
 
     let mut files = Vec::with_capacity(planned.len());
     for (path, content) in planned {
-        if !dry_run {
+        if !mode.is_dry_run() {
             fsx::replace(&path, content.as_bytes()).map_err(|source| InstallError::Io {
                 path: Some(path.clone()),
                 context: "cannot write harness file".to_owned(),
@@ -290,7 +290,7 @@ pub fn generate_harness(
         }
         files.push(GeneratedFile {
             path,
-            written: !dry_run,
+            written: !mode.is_dry_run(),
         });
     }
 
@@ -314,7 +314,7 @@ mod tests {
                 ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
             )],
         );
-        let report = generate_harness(dir.path(), &spec, false).expect("generate");
+        let report = generate_harness(dir.path(), &spec, DryRunMode::Apply).expect("generate");
         assert!(report.files.iter().all(|f| f.written));
         assert!(dir.path().join("mcp-dock.harness.toml").exists());
         assert!(dir.path().join("policy.json").exists());

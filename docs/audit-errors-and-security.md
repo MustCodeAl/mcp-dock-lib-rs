@@ -11,11 +11,11 @@ assert!(checks.iter().all(|v| v.verified));
 
 For live MCP protocol verification (`initialize` handshake + `list_tools`), enable `features = ["rmcp-client"]` and call `mcp_dock_lib_rs::rmcp::probe_entry(&entry, timeout).await?`.
 
-## Secrets management (`mcp_dock_lib_rs::secrets`)
+## Secrets management (`mcp_dock_lib_rs::health::secrets`)
 
 Keep credentials out of `mcp.json`, `config.toml`, and `config.yaml`:
 
-- `SecretRef::EnvVar { name }`: writes `${NAME}` placeholders only (`Dock::secret_env("API_KEY", &secret_ref)?`).
+- `SecretRef::EnvVar { name }`: writes `${NAME}` placeholders only (`Dock::secret("API_KEY", &secret_ref)?` or `Dock::env_ref("API_KEY")`).
 - `SecretRef::Keychain { service, account }`: `store_keychain_secret` / `resolve_secret` via macOS `security` Keychain and Linux FreeDesktop `secret-tool` (stdin piped, never in `ps`), with Windows Credential Manager guidance.
 - `SecretRef::File { path }`: `write_secret_file` writes atomically with `0o600` on Unix; `resolve_secret` warns if permissions are wider than `0o600`.
 - `SecretRef::Command { program, args }`: resolves secrets from `op`, `pass`, `bw`, etc. without a shell.
@@ -68,7 +68,7 @@ Output includes:
 - Secret-redacted source excerpt with `^ here` caret pointer
 - Plain-English `why:` explanation and numbered `fix:` actions
 
-## Security helpers (`mcp_dock_lib_rs::security`)
+## Security helpers (`mcp_dock_lib_rs::health::security`)
 
 - `validate_safe_name`: enforces `1..=128` ASCII `[A-Za-z0-9_-]`.
 - `validate_env_var_name`: rejects literal secret values where env var names belong.
@@ -77,13 +77,13 @@ Output includes:
 - `is_insecure_remote_url`: flags non-loopback `http://` and `ws://`.
 - `redact_secrets` / `looks_like_secret_value`: masks credentials in errors, excerpts, and audit output.
 - `escape_quoted_scalar`: safe escaping for YAML/TOML double-quoted scalars.
-- Unix writes in `fsx::replace` assign `0o600` to newly created config files and preserve existing permissions on edits.
+- Unix writes in `storage::atomic::replace` assign `0o600` to newly created config files and preserve existing permissions on edits.
 
-## Auth setup generator (`mcp_dock_lib_rs::auth`)
+## Auth setup generator (`mcp_dock_lib_rs::ecosystem::auth`)
 
 Generates secret-free Bearer, API-key, Basic, and OAuth 2.1 PKCE setup bundles (placeholder env vars only, never writes raw tokens).
 
-## Tool integrity & prompt token budgets (`mcp_dock_lib_rs::integrity`)
+## Tool integrity & prompt token budgets (`mcp_dock_lib_rs::health::integrity`)
 
 - `fingerprint_tool` / `compare_tool_snapshots`: FNV-1a digest over tool name, description, JSON Schema, `destructiveHint`, and `readOnlyHint`. Weakening `destructiveHint` (`true` -> `false`/`None`) or claiming `readOnlyHint: true` flags `quarantine_recommended = true`.
 - `estimate_tool_tokens` / `estimate_server_budget`: estimates initial prompt token overhead per server and flags `lazy_discovery_recommended = true` above `4,000` tokens.

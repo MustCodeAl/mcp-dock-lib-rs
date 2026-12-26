@@ -9,10 +9,11 @@ use rmcp_openapi::Server;
 use serde_json::Value;
 use url::Url;
 
-use crate::error::InstallError;
-use crate::report::ClientReport;
-use crate::rmcp_integration::install_detected;
-use crate::security::validate_endpoint_url;
+use crate::core::error::InstallError;
+use crate::core::report::ClientReport;
+use crate::health::security::validate_endpoint_url;
+
+use super::rmcp::install_detected;
 
 /// Builds and parses an [`rmcp_openapi::Server`] from an inline OpenAPI JSON [`Value`] and
 /// target API `base_url`.

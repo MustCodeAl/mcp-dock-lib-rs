@@ -4,15 +4,16 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, registered};
-use crate::client::Client;
-use crate::entry::Entry;
+use crate::core::client::Client;
+use crate::core::spec::entry::Entry;
+
+use super::apply::{Job, Scope, registered};
 
 /// Registration state for a single expected MCP entry inside a client config.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EntryState {
-    /// Entry exists and matches the desired [`crate::entry::LaunchSpec`] exactly.
+    /// Entry exists and matches the desired [`crate::core::entry::LaunchSpec`] exactly.
     Registered,
     /// Entry exists under the same name, but its command, args, or env differ (or it is non-stdio).
     Drifted,
@@ -62,31 +63,21 @@ pub fn inspect_client(job: &Job<'_>, client: Client, desired: &[Entry]) -> Clien
         Ok(existing) => {
             let entries = desired
                 .iter()
-                .map(|entry| match existing.get(&entry.name) {
-                    None => EntryStatus {
+                .map(|entry| {
+                    let (state, spec) = match existing.get(&entry.name) {
+                        None => (EntryState::NotRegistered, None),
+                        Some(Some(spec)) if spec == &entry.spec => {
+                            (EntryState::Registered, Some(spec))
+                        }
+                        Some(Some(spec)) => (EntryState::Drifted, Some(spec)),
+                        Some(None) => (EntryState::Drifted, None),
+                    };
+                    EntryStatus {
                         name: entry.name.clone(),
-                        state: EntryState::NotRegistered,
-                        command: None,
-                        args: None,
-                    },
-                    Some(Some(spec)) if spec == &entry.spec => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Registered,
-                        command: Some(spec.command.clone()),
-                        args: Some(spec.args.clone()),
-                    },
-                    Some(Some(spec)) => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Drifted,
-                        command: Some(spec.command.clone()),
-                        args: Some(spec.args.clone()),
-                    },
-                    Some(None) => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Drifted,
-                        command: None,
-                        args: None,
-                    },
+                        state,
+                        command: spec.map(|s| s.command.clone()),
+                        args: spec.map(|s| s.args.clone()),
+                    }
                 })
                 .collect();
             ClientStatus {

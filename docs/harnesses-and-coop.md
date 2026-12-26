@@ -1,6 +1,6 @@
 # Harnesses, Plugins & Cross-Agent Hub
 
-## MCP harness generator (`mcp_dock_lib_rs::harness`)
+## MCP harness generator (`mcp_dock_lib_rs::ecosystem::harness`)
 
 Generate a self-contained, multi-client MCP harness bundle (always including Google Antigravity in default presets):
 
@@ -9,7 +9,11 @@ let servers = mcp_dock_lib_rs::dock_targets![
     "demo" => mcp_dock_lib_rs::ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
 ];
 let spec = mcp_dock_lib_rs::HarnessSpec::new("team-harness", servers);
-let report = mcp_dock_lib_rs::generate_harness(std::path::Path::new("./dist/harness"), &spec, false)?;
+let report = mcp_dock_lib_rs::generate_harness(
+    std::path::Path::new("./dist/harness"),
+    &spec,
+    mcp_dock_lib_rs::DryRunMode::Apply,
+)?;
 ```
 
 Presets: `Minimal`, `MultiClient` (default), `SecurityAudit`, `ReverseEngineering`, `CrossAgentTeam`.
@@ -39,7 +43,13 @@ let assets = [
         "Use `my-tool` MCP for project tasks.",
     ),
 ];
-mcp_dock_lib_rs::install_companions(&env, &detected, mcp_dock_lib_rs::Scope::Project, &assets, false)?;
+mcp_dock_lib_rs::install_companions(
+    &env,
+    &detected,
+    mcp_dock_lib_rs::Scope::Project,
+    &assets,
+    mcp_dock_lib_rs::DryRunMode::Apply,
+)?;
 ```
 
 Generate complete installable plugin bundles (`Antigravity`, `ClaudeCode`, `Cursor`, `Codex`, or `All`):
@@ -57,11 +67,11 @@ mcp_dock_lib_rs::generate_plugin_bundle(
     std::path::Path::new("./dist/plugin"),
     &spec,
     mcp_dock_lib_rs::PluginTarget::All,
-    false,
+    mcp_dock_lib_rs::DryRunMode::Apply,
 )?;
 ```
 
-## Cross-agent collaboration hub (`mcp_dock_lib_rs::coop`)
+## Cross-agent collaboration hub (`mcp_dock_lib_rs::ecosystem::coop`)
 
 Generate a zero-dependency Python 3 stdio MCP server (`mcp_dock_hub.py`) and install it into CLIs, IDEs (including Google Antigravity, Cursor, VS Code, JetBrains), terminals, and desktop apps so sub-agents and cross-agent sessions coordinate safely over one local directory (`MCP_DOCK_HUB_DIR`, owner-only `0o700`/`0o600`, zero network exposure):
 
@@ -73,7 +83,7 @@ let installed = mcp_dock_lib_rs::install_coop_hub(
     mcp_dock_lib_rs::Scope::User,
     &spec,
     std::path::Path::new("/path/to/hub"),
-    false,
+    mcp_dock_lib_rs::DryRunMode::Apply,
 )?;
 ```
 

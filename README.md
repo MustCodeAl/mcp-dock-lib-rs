@@ -2,49 +2,71 @@
 
 [![crates.io](https://img.shields.io/crates/v/mcp-dock-lib-rs.svg)](https://crates.io/crates/mcp-dock-lib-rs)
 [![docs.rs](https://docs.rs/mcp-dock-lib-rs/badge.svg)](https://docs.rs/mcp-dock-lib-rs)
-[![MSRV 1.100](https://img.shields.io/badge/rustc-1.100+-lightgray.svg)](https://github.com/MustCodeAl/mcp-dock-lib-rs)
+[![Rust 2024](https://img.shields.io/badge/rust-2024%20stable-lightgray.svg)](https://github.com/MustCodeAl/mcp-dock-lib-rs)
 [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/MustCodeAl/mcp-dock-lib-rs/blob/main/LICENSE)
 
-Let your Rust MCP server install, verify, sync, and repair itself across 46 AI clients with one function call.
+Let your Rust MCP server (built with `rmcp`, `rust-mcp-sdk`, or any standalone binary) install, verify, sync, audit, and repair itself across 46 AI clients with one call.
 
 Every AI editor and CLI stores MCP servers differently: different JSON root keys, TOML tables, YAML blocks, OS paths, or native `mcp add` subcommands. Instead of asking users to hand-edit config files for Cursor, Claude Code, VS Code, Codex, Antigravity, Windsurf, or Zed, call `mcp-dock-lib-rs` from your binary.
 
 ## Quick start
 
-Add the crate to `Cargo.toml` (core has no async runtime dependency):
+Add the crate to `Cargo.toml` (core has no async runtime dependency and targets latest stable Rust, edition `2024`):
 
 ```toml
 [dependencies]
-mcp-dock-lib-rs = "0.4"
+mcp-dock-lib-rs = "0.5"
 ```
 
 Install your binary into every detected client and verify each written config:
 
 ```rust
-use mcp_dock_lib_rs::dock;
+use mcp_dock_lib_rs::prelude::*;
 
-let (reports, checks) = dock("my-tool", ["mcp"])
-    .install_and_verify_detected()?;
+let (summary, checks) = dock("my-tool", ["mcp"]).install_and_verify()?;
+assert!(summary.is_ok());
 ```
 
-If you already build on `rmcp`, enable `features = ["rmcp"]` and pass your `ServerHandler` directly:
+If you build your server with `rmcp` (`features = ["rmcp"]`) or `rust-mcp-sdk` (`features = ["rust-mcp-sdk"]`), pass your server metadata or handler through `Dock::from_server` or the adapter helpers:
 
 ```rust
-let reports = mcp_dock_lib_rs::rmcp::install_detected(&server, ["mcp"])?;
+use mcp_dock_lib_rs::prelude::*;
+
+// Uniform Dockable trait across &str, ServerEntry, rmcp::model::ServerConfig,
+// and rust_mcp_sdk::ServerDetails / dyn McpServer:
+let summary = Dock::from_server(&server_details)
+    .args(["mcp"])
+    .clients(ClientSet::detected())
+    .install()?;
+
+// Or 1-line adapter helpers:
+let reports = mcp_dock_lib_rs::rmcp::install_detected(&rmcp_handler, ["mcp"])?;
+let reports = mcp_dock_lib_rs::rust_mcp_sdk::install_detected(&server_details, ["mcp"])?;
 ```
 
 ## Core workflows
 
-### Configure scope, environment variables, and dry-run
+### Fluent builder, `ClientSet`, and declarative macros
 
 ```rust
-use mcp_dock_lib_rs::{Scope, dock};
+use mcp_dock_lib_rs::prelude::*;
 
-let reports = dock("my-tool", ["mcp"])
+// Target specific categories, exclude individual clients, and reference secrets via ${ENV_VAR}:
+let preview = dock("my-tool", ["mcp"])
+    .clients(ClientSet::editors().except([Client::Zed]))
     .env("MY_TOOL_MODE", "fast")
-    .scope(Scope::User)
-    .dry_run(true)
-    .install_detected()?;
+    .env_ref("MY_TOOL_API_KEY")
+    .user_scope()
+    .overwrite(OverwriteMode::Preserve)
+    .preview()?;
+println!("{}", preview.format_human());
+
+// Zero-proc-macro declarative macros:
+let summary = dock_install!("my-tool", args: ["mcp"], env: { "LOG_LEVEL" => "info" })?;
+let entries = dock_servers![
+    "my-tool" => ("/opt/bin/my-tool", ["mcp"]),
+    "my-tool-dev" => ("/opt/bin/my-tool", ["mcp", "--dev"]),
+];
 ```
 
 ### Audit installed clients with zero setup
@@ -52,20 +74,19 @@ let reports = dock("my-tool", ["mcp"])
 Scan every user and project config for missing binaries, broken symlinks, syntax errors (`file:line:col`), wrong JSON root keys, hardcoded secrets, retired services, and cross-client drift:
 
 ```rust
-use mcp_dock_lib_rs::audit_detected;
+use mcp_dock_lib_rs::prelude::*;
 
-let audit = audit_detected()?;
+let audit = dock_audit!()?;
 println!("{}", audit.format_human());
 ```
 
-To repair entries against an expected list, call `diagnose` and `doctor_fix`.
+To diagnose or repair entries against a builder's expected configuration, call `builder.diagnose()?` or `builder.repair()?`.
 
 ### Sync across clients and roll back safely
 
 ```rust
-use mcp_dock_lib_rs::{
-    Client, Env, Scope, rollback_to_snapshot, save_history_snapshot, sync_clients,
-};
+use mcp_dock_lib_rs::prelude::*;
+use mcp_dock_lib_rs::{rollback_to_snapshot, save_history_snapshot, sync_clients};
 
 let env = Env::detect()?;
 
@@ -75,8 +96,8 @@ if let Some(snap) = save_history_snapshot(&env, Client::Cursor, Scope::User, "be
         Client::ClaudeCode,
         &[Client::Cursor, Client::Antigravity],
         Scope::User,
-        false,
-        false,
+        OverwriteMode::Preserve,
+        DryRunMode::Apply,
     )?;
     // Restore the exact previous config file at any time:
     rollback_to_snapshot(&env, Client::Cursor, Scope::User, &snap.id)?;
@@ -86,25 +107,25 @@ if let Some(snap) = save_history_snapshot(&env, Client::Cursor, Scope::User, "be
 ### Remote HTTP servers and Agent Skills
 
 ```rust
-use mcp_dock_lib_rs::{
-    Client, Env, InstallMethod, InstallOptions, Scope, ServerTarget,
-    install_agent_skill, install_target,
-};
+use mcp_dock_lib_rs::prelude::*;
+use mcp_dock_lib_rs::install_agent_skill;
 
-let env = Env::detect()?;
-let target = ServerTarget::streamable_http_port("127.0.0.1", 8931, "/mcp")
-    .with_header("Authorization", "Bearer ${MY_TOOL_TOKEN}");
-
-install_target(&env, Client::Cursor, "my-tool", &target, InstallOptions {
-    scope: Scope::User,
-    method: InstallMethod::File,
-    ..Default::default()
-})?;
+let summary = Dock::new("my-tool")
+    .remote_http("https://mcp.example.com/mcp")
+    .header("Authorization", "Bearer ${MY_TOOL_TOKEN}")
+    .only([Client::Cursor, Client::Antigravity])
+    .install()?;
+assert!(summary.is_ok());
 
 // Writes ~/.agents/skills/my-tool/SKILL.md and mirrors to selected clients:
+let env = Env::detect()?;
 install_agent_skill(
-    &env, Scope::User, "my-tool", "# My Tool\nUse my-tool MCP.\n",
-    &[Client::Antigravity, Client::Cursor], false,
+    &env,
+    Scope::User,
+    "my-tool",
+    "# My Tool\nUse my-tool MCP.\n",
+    &[Client::Antigravity, Client::Cursor],
+    DryRunMode::Apply,
 )?;
 ```
 
@@ -114,19 +135,20 @@ Every framework adapter and UI component is opt-in so your binary only compiles 
 
 | Feature | Purpose |
 | --- | --- |
-| `rmcp` | One-line `rmcp::ServerHandler` installer and embeddable `McpInstallerServer` (`MutationPolicy::ReadOnly` default) |
-| `rmcp-client` | Live stdio probing (`initialize` + `tools/list`) and tool calls via `TokioChildProcess` |
+| `rmcp` | `Dockable` impls, one-line `rmcp::ServerHandler` installer, and embeddable `McpInstallerServer` (`MutationPolicy::ReadOnly` default) |
+| `rmcp-client` | Live stdio probing and inspection (`initialize`, `tools/list`, `resources/list`, `prompts/list`) via `TokioChildProcess` |
 | `rmcp-router` | Composable router adapter (`installer_router`) for `rmcp-router` |
 | `openapi` | Wrap an OpenAPI 3.x spec as an `rmcp` server via `rmcp-openapi` and install it |
-| `rust-mcp-sdk` | One-line install for `rust-mcp-sdk` (`2.x`) `ServerDetails` and running servers |
-| `usage-rmcp` | Turn a `usage-rs` KDL CLI spec into an `rmcp` server without a shell |
+| `rust-mcp-sdk` | `Dockable` impls and one-line install for `rust-mcp-sdk` (`2.x`) `ServerDetails` and running servers |
 | `tui` | Drop-in `ratatui` + `crossterm` interactive installer TUI (plus headless `TuiState`) |
+
+`mcp-dock-lib-rs` focuses strictly on installing, verifying, auditing, repairing, and syncing MCP client configurations. To generate an MCP server from a `usage-rs` CLI specification, use the standalone companion crate [`usage-mcp-bridge`](https://github.com/MustCodeAl/usage-mcp-bridge) and dock the resulting server with `mcp-dock-lib-rs`.
 
 Example with `rmcp` + `rmcp-client` probing:
 
 ```toml
 [dependencies]
-mcp-dock-lib-rs = { version = "0.4", features = ["rmcp", "rmcp-client"] }
+mcp-dock-lib-rs = { version = "0.5", features = ["rmcp", "rmcp-client"] }
 ```
 
 ```rust
@@ -137,7 +159,9 @@ let outcome = mcp_dock_lib_rs::rmcp::probe_entry(&entry, Duration::from_secs(5))
 println!("{} {} ({} tools)", outcome.server_name, outcome.server_version, outcome.tools.len());
 ```
 
-## Supported ecosystem
+## Architecture & supported ecosystem
+
+Modules follow a strict five-layer hierarchy (`storage` -> `core` -> `health` -> `ecosystem` -> `dock` / `adapters`), with daily-driver items re-exported in `mcp_dock_lib_rs::prelude`.
 
 | Surface | Coverage |
 | --- | --- |

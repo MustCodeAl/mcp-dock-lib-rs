@@ -18,11 +18,30 @@ use std::collections::BTreeMap;
 use rust_mcp_sdk::schema::Implementation;
 use rust_mcp_sdk::{McpServer, ServerDetails};
 
-use crate::dock::{Dock, sanitize_name};
-use crate::entry::{Entry, LaunchSpec};
-use crate::env::registration_binary;
-use crate::error::InstallError;
-use crate::report::ClientReport;
+use crate::core::dockable::{Dockable, ServerDescriptor, sanitize_server_name};
+use crate::core::entry::{Entry, LaunchSpec};
+use crate::core::env::registration_binary;
+use crate::core::error::InstallError;
+use crate::core::report::ClientReport;
+use crate::dock::Dock;
+
+impl Dockable for Implementation {
+    fn server_descriptor(&self) -> ServerDescriptor {
+        ServerDescriptor::named(self.name.as_str())
+    }
+}
+
+impl Dockable for ServerDetails {
+    fn server_descriptor(&self) -> ServerDescriptor {
+        self.server_info.server_descriptor()
+    }
+}
+
+impl Dockable for dyn McpServer {
+    fn server_descriptor(&self) -> ServerDescriptor {
+        self.server_details().server_descriptor()
+    }
+}
 
 /// Starts a [`Dock`] builder directly from a `rust-mcp-sdk` [`Implementation`].
 #[must_use]
@@ -82,7 +101,7 @@ pub fn entry_from_implementation(
     env: BTreeMap<String, String>,
 ) -> Entry {
     Entry {
-        name: sanitize_name(&implementation.name),
+        name: sanitize_server_name(&implementation.name),
         spec: LaunchSpec {
             command: command.into(),
             args,
@@ -123,9 +142,9 @@ pub fn entry_from_current_exe(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::Client;
-    use crate::env::{Env, Os};
-    use crate::report::Status;
+    use crate::core::client::Client;
+    use crate::core::env::{Env, Os};
+    use crate::core::report::Status;
     use rust_mcp_sdk::schema::ServerCapabilities;
 
     #[test]
