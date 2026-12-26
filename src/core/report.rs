@@ -5,6 +5,16 @@ use std::io::{self, Write};
 use super::client::Client;
 pub use super::error::InstallError;
 
+/// Controls whether report status text uses applied tense (`added`) or dry-run tense (`would be added`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ReportMode {
+    /// Describe completed changes (`added`, `replaced`, `removed`).
+    #[default]
+    Applied,
+    /// Describe previewed dry-run changes (`would be added`, `would be replaced`, `would be removed`).
+    DryRun,
+}
+
 /// What happened to one entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status {
@@ -123,7 +133,12 @@ impl ClientReport {
     /// # Errors
     ///
     /// An error of the writers.
-    pub fn print(&self, dry_run: bool, out: &mut dyn Write, err: &mut dyn Write) -> io::Result<()> {
+    pub fn print(
+        &self,
+        mode: ReportMode,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> io::Result<()> {
         for warning in &self.warnings {
             writeln!(err, "warning: {}: {warning}", self.client.id())?;
         }
@@ -143,7 +158,7 @@ impl ClientReport {
                 out,
                 "  {:width$}  {}",
                 entry.name,
-                status_text(entry.status, dry_run)
+                status_text(entry.status, mode)
             )?;
         }
         self.print_preview(out)?;
@@ -197,18 +212,18 @@ impl ClientReport {
     }
 }
 
-fn status_text(status: Status, dry_run: bool) -> &'static str {
-    match (status, dry_run) {
-        (Status::Added, false) => "added",
-        (Status::Added, true) => "would be added",
-        (Status::Replaced, false) => "replaced",
-        (Status::Replaced, true) => "would be replaced",
+fn status_text(status: Status, mode: ReportMode) -> &'static str {
+    match (status, mode) {
+        (Status::Added, ReportMode::Applied) => "added",
+        (Status::Added, ReportMode::DryRun) => "would be added",
+        (Status::Replaced, ReportMode::Applied) => "replaced",
+        (Status::Replaced, ReportMode::DryRun) => "would be replaced",
         (Status::Unchanged, _) => "unchanged (the same entry is already there)",
         (Status::Conflict, _) => {
             "conflict: a different entry of this name is there and was left alone (--force replaces it)"
         }
-        (Status::Removed, false) => "removed",
-        (Status::Removed, true) => "would be removed",
+        (Status::Removed, ReportMode::Applied) => "removed",
+        (Status::Removed, ReportMode::DryRun) => "would be removed",
         (Status::Absent, _) => "not installed",
     }
 }
@@ -245,13 +260,13 @@ pub fn check_name(name: &str, err: &mut dyn Write) -> Result<(), i32> {
 /// Prints every [`ClientReport`] to `out` (and diagnostics to `err`), ignoring broken pipes.
 pub fn print_reports(
     reports: &[ClientReport],
-    dry_run: bool,
+    mode: ReportMode,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) {
     for report in reports {
         // A closed pipe is the reader's choice; the status still says how the work went.
-        if let Err(error) = report.print(dry_run, out, err)
+        if let Err(error) = report.print(mode, out, err)
             && error.kind() != std::io::ErrorKind::BrokenPipe
         {
             tracing::warn!(%error, "failed to print install report");

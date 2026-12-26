@@ -11,8 +11,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::client::Layout;
-use super::entry::{Decision, Entry, Existing, decide};
-use super::fsx;
+use super::entry::{Decision, Entry, Existing, OverwriteMode, decide};
+use super::fsx::{self, DryRunMode};
 use super::jsonedit;
 use super::report::{EntryReport, InstallError, Preview, Problem, Status};
 
@@ -279,8 +279,92 @@ pub struct Applied {
     pub preview: Vec<Preview>,
 }
 
-/// Applies `ops` to the file at `path` in one read and one write, or shows them when
-/// `dry_run` is set. A file that needs no change is neither backed up nor written.
+fn plan_upsert<'a>(
+    existing: &Existing,
+    entry: &'a Entry,
+    overwrite: OverwriteMode,
+    write: &mut Vec<&'a Entry>,
+) -> EntryReport {
+    let status = match decide(existing.get(&entry.name), &entry.spec, overwrite) {
+        Decision::Add => Status::Added,
+        Decision::Replace => Status::Replaced,
+        Decision::Unchanged => Status::Unchanged,
+        Decision::Conflict => Status::Conflict,
+    };
+    if matches!(status, Status::Added | Status::Replaced) {
+        write.push(entry);
+    }
+    EntryReport {
+        name: entry.name.clone(),
+        status,
+    }
+}
+
+fn plan_remove<'a>(existing: &Existing, name: &'a str, remove: &mut Vec<&'a str>) -> EntryReport {
+    let status = if existing.contains_key(name) {
+        remove.push(name);
+        Status::Removed
+    } else {
+        Status::Absent
+    };
+    EntryReport {
+        name: name.to_owned(),
+        status,
+    }
+}
+
+pub(crate) fn plan_ops<'a>(
+    existing: &Existing,
+    ops: &[Op<'a>],
+) -> (Vec<EntryReport>, Vec<&'a Entry>, Vec<&'a str>) {
+    let mut reports = Vec::with_capacity(ops.len());
+    let mut write = Vec::new();
+    let mut remove = Vec::new();
+    for op in ops {
+        let report = match *op {
+            Op::Upsert { entry, force } => {
+                let overwrite = if force {
+                    OverwriteMode::Overwrite
+                } else {
+                    OverwriteMode::Preserve
+                };
+                plan_upsert(existing, entry, overwrite, &mut write)
+            }
+            Op::Remove { name } => plan_remove(existing, name, &mut remove),
+        };
+        reports.push(report);
+    }
+    (reports, write, remove)
+}
+
+fn preview_json_changes(
+    path: &Path,
+    layout: &Layout,
+    write: &[&Entry],
+    remove: &[&str],
+) -> Vec<Preview> {
+    let mut preview = Vec::new();
+    if !write.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would write to {}", path.display()),
+            text: snippet(layout, write),
+        });
+    }
+    if !remove.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would remove from {}", path.display()),
+            text: remove
+                .iter()
+                .map(|name| format!("{}: {name}", layout.key))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+    }
+    preview
+}
+
+/// Applies `ops` to the file at `path` in one read and one write, or previews them when
+/// `mode` is [`DryRunMode::DryRun`]. A file that needs no change is neither backed up nor written.
 ///
 /// # Errors
 ///
@@ -290,72 +374,24 @@ pub fn apply(
     path: &Path,
     layout: &Layout,
     ops: &[Op<'_>],
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<Applied, Problem> {
     let doc = Doc::load(path).map_err(|e| problem(e, path, layout, ops))?;
     let existing = doc
         .existing(layout)
         .map_err(|e| problem(e, path, layout, ops))?;
-
-    let mut reports = Vec::new();
-    let mut write: Vec<&Entry> = Vec::new();
-    let mut remove: Vec<&str> = Vec::new();
-    for op in ops {
-        match *op {
-            Op::Upsert { entry, force } => {
-                let status = match decide(existing.get(&entry.name), &entry.spec, force) {
-                    Decision::Add => Status::Added,
-                    Decision::Replace => Status::Replaced,
-                    Decision::Unchanged => Status::Unchanged,
-                    Decision::Conflict => Status::Conflict,
-                };
-                if matches!(status, Status::Added | Status::Replaced) {
-                    write.push(entry);
-                }
-                reports.push(EntryReport {
-                    name: entry.name.clone(),
-                    status,
-                });
-            }
-            Op::Remove { name } => {
-                let status = if existing.contains_key(name) {
-                    remove.push(name);
-                    Status::Removed
-                } else {
-                    Status::Absent
-                };
-                reports.push(EntryReport {
-                    name: name.to_owned(),
-                    status,
-                });
-            }
-        }
-    }
+    let (reports, write, remove) = plan_ops(&existing, ops);
     if write.is_empty() && remove.is_empty() {
         return Ok(Applied {
             reports,
             preview: Vec::new(),
         });
     }
-    if dry_run {
-        let mut preview = Vec::new();
-        if !write.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would write to {}", path.display()),
-                text: snippet(layout, &write),
-            });
-        }
-        if !remove.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would remove from {}", path.display()),
-                text: remove
-                    .iter()
-                    .map(|name| format!("{}: {name}", layout.key))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            });
-        }
-        return Ok(Applied { reports, preview });
+    if mode.is_dry_run() {
+        return Ok(Applied {
+            reports,
+            preview: preview_json_changes(path, layout, &write, &remove),
+        });
     }
     let text = doc.updated(layout, &write, &remove).ok_or_else(|| {
         Problem::Failed(format!(

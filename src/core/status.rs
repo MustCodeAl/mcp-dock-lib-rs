@@ -62,31 +62,21 @@ pub fn inspect_client(job: &Job<'_>, client: Client, desired: &[Entry]) -> Clien
         Ok(existing) => {
             let entries = desired
                 .iter()
-                .map(|entry| match existing.get(&entry.name) {
-                    None => EntryStatus {
+                .map(|entry| {
+                    let (state, spec) = match existing.get(&entry.name) {
+                        None => (EntryState::NotRegistered, None),
+                        Some(Some(spec)) if spec == &entry.spec => {
+                            (EntryState::Registered, Some(spec))
+                        }
+                        Some(Some(spec)) => (EntryState::Drifted, Some(spec)),
+                        Some(None) => (EntryState::Drifted, None),
+                    };
+                    EntryStatus {
                         name: entry.name.clone(),
-                        state: EntryState::NotRegistered,
-                        command: None,
-                        args: None,
-                    },
-                    Some(Some(spec)) if spec == &entry.spec => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Registered,
-                        command: Some(spec.command.clone()),
-                        args: Some(spec.args.clone()),
-                    },
-                    Some(Some(spec)) => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Drifted,
-                        command: Some(spec.command.clone()),
-                        args: Some(spec.args.clone()),
-                    },
-                    Some(None) => EntryStatus {
-                        name: entry.name.clone(),
-                        state: EntryState::Drifted,
-                        command: None,
-                        args: None,
-                    },
+                        state,
+                        command: spec.map(|s| s.command.clone()),
+                        args: spec.map(|s| s.args.clone()),
+                    }
                 })
                 .collect();
             ClientStatus {

@@ -10,17 +10,24 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ErrorData, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{tool, tool_handler, tool_router};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+
+pub use crate::rmcp_support::{
+    ApplyOutput, ApplyParams, ClientInfoDto, ClientReportDto, ClientsFilterParams, ClientsOutput,
+    EntryReportDto, SnippetOutput, SnippetParams, StatusOutput,
+};
+#[cfg(feature = "rmcp-client")]
+pub use crate::rmcp_support::{
+    InspectionOutcome, ProbeOutcome, inspect_entry, inspect_spec, probe_entry, probe_spec,
+};
 
 use crate::apply::{Job, Scope, Task, perform};
-use crate::client::{Client, Kind, parse_client_ids};
+use crate::client::{Client, ParseClientIdsError, parse_client_ids};
 use crate::dock::{Dock, sanitize_name};
 use crate::entry::{Entry, LaunchSpec};
 use crate::env::{Env, registration_binary};
 use crate::error::InstallError;
-use crate::report::{ClientReport, Preview, Problem, Status};
-use crate::snippet::render_snippet;
+use crate::report::ClientReport;
+use crate::rmcp_support::{build_snippet_output, kind_label, report_to_dto};
 use crate::status::{ClientStatus, inspect_all};
 
 /// Starts a [`Dock`] builder directly from any `rmcp` [`ServerHandler`], deriving the entry
@@ -39,7 +46,7 @@ pub fn for_server_config(config: &ServerConfig) -> Dock {
 /// Starts a [`Dock`] builder directly from an `rmcp` [`Implementation`].
 #[must_use]
 pub fn for_implementation(implementation: &Implementation) -> Dock {
-    Dock::new(implementation.name.clone())
+    Dock::new(implementation.name.as_str())
 }
 
 /// One-line install: derives the server name from `handler.get_info().server_info.name` and
@@ -164,112 +171,17 @@ impl McpInstallerConfig {
     }
 }
 
-/// Parameters filtering target MCP clients and scope.
-#[derive(Clone, Debug, Default, Deserialize, JsonSchema)]
-pub struct ClientsFilterParams {
-    /// Optional client IDs (e.g. `["cursor", "jetbrains", "mcphub-nvim", "raycast"]`). Omit for all clients.
-    pub clients: Option<Vec<String>>,
-    /// Optional client category filter (`ide`, `neovim`, `editor`, `extension`, `cli`, `app`).
-    pub category: Option<String>,
-    /// Configuration scope: `"user"` (default) or `"project"`.
-    pub scope: Option<String>,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TaskAction {
+    InstallPreserve,
+    InstallOverwrite,
+    Uninstall,
 }
 
-/// Parameters for `mcp_install_snippet`.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub struct SnippetParams {
-    /// Target client identifier (e.g. `"cursor"`, `"codex"`, `"antigravity"`, `"raycast"`).
-    pub client: String,
-    /// Include configured companion entries alongside the primary entries.
-    pub include_extras: Option<bool>,
-}
-
-/// Parameters for `mcp_install_preview`, `mcp_install_apply`, and `mcp_install_remove`.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
-pub struct ApplyParams {
-    /// Target client IDs (e.g. `["cursor", "antigravity"]`).
-    pub clients: Vec<String>,
-    /// Configuration scope: `"user"` (default) or `"project"`.
-    pub scope: Option<String>,
-    /// Overwrite conflicting entries with the same name (`false` by default).
-    pub force: Option<bool>,
-}
-
-/// Serializable metadata for one supported MCP client.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct ClientInfoDto {
-    /// Stable client ID passed to `--client` or tool parameters.
-    pub id: String,
-    /// Human-readable display name.
-    pub title: String,
-    /// Client category (`ide`, `neovim`, `editor`, `extension`, `cli`, `app`).
-    pub category: String,
-    /// Storage backend format (`json`, `claude-cli`, `codex`, `toml`, `toml-array`, `yaml`).
-    pub format: String,
-    /// Whether this client is detected on the current machine.
-    pub detected: bool,
-    /// Resolved user-scope config path when supported on this OS.
-    pub user_path: Option<String>,
-    /// Official client MCP documentation URL.
-    pub docs: String,
-}
-
-/// Output of `mcp_install_clients`.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct ClientsOutput {
-    /// All matching supported clients.
-    pub clients: Vec<ClientInfoDto>,
-}
-
-/// Output of `mcp_install_status`.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct StatusOutput {
-    /// Serialized per-client registration inspection results.
-    pub statuses: Vec<serde_json::Value>,
-}
-
-/// Output of `mcp_install_snippet`.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct SnippetOutput {
-    /// Target client identifier.
-    pub client: String,
-    /// Ready-to-paste configuration snippet or CLI command sequence.
-    pub snippet: String,
-}
-
-/// Serializable summary of one entry action inside a report.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct EntryReportDto {
-    /// Server entry name.
-    pub name: String,
-    /// Outcome status (`added`, `replaced`, `unchanged`, `conflict`, `removed`, `absent`).
-    pub status: String,
-}
-
-/// Serializable summary of one client install/preview/remove outcome.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct ClientReportDto {
-    /// Client ID.
-    pub client: String,
-    /// Target config location when resolved.
-    pub location: String,
-    /// Per-entry outcomes.
-    pub entries: Vec<EntryReportDto>,
-    /// Refusal or failure reason, when present.
-    pub problem: Option<String>,
-    /// Dry-run previews (commands or snippets).
-    pub previews: Vec<String>,
-    /// Informational warnings (e.g. Raycast import step or Claude Desktop restart notice).
-    pub warnings: Vec<String>,
-}
-
-/// Output of `mcp_install_preview`, `mcp_install_apply`, and `mcp_install_remove`.
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct ApplyOutput {
-    /// Whether this call ran without modifying disk.
-    pub dry_run: bool,
-    /// Per-client outcome reports.
-    pub reports: Vec<ClientReportDto>,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TaskRunMode {
+    Preview,
+    Execute,
 }
 
 /// Standalone `rmcp` [`ServerHandler`] exposing generic MCP client-installer tools.
@@ -303,8 +215,6 @@ impl McpInstallerServer {
         S: Into<String>,
     {
         let info = handler.get_info();
-        let name = info.server_info.name.clone();
-        let version = info.server_info.version.clone();
         let entry = for_server_config(&info)
             .args(args)
             .build_entries()?
@@ -312,7 +222,7 @@ impl McpInstallerServer {
             .next()
             .ok_or_else(|| InstallError::ConfigRead("missing primary entry".to_owned()))?;
         Ok(Self::new(
-            McpInstallerConfig::new(name, version, vec![entry])
+            McpInstallerConfig::new(info.server_info.name, info.server_info.version, vec![entry])
                 .with_mutation_policy(MutationPolicy::ReadOnly),
         ))
     }
@@ -367,9 +277,10 @@ impl McpInstallerServer {
     fn select_clients(ids: Option<&[String]>) -> Result<Vec<Client>, ErrorData> {
         match ids {
             None => Ok(Client::ALL.to_vec()),
-            Some(list) => {
-                parse_client_ids(list).map_err(|msg| ErrorData::invalid_params(msg, None))
-            }
+            Some(list) => match parse_client_ids(list) {
+                Ok(clients) => Ok(clients),
+                Err(err) => Err(rpc_parse_clients_error(&err)),
+            },
         }
     }
 
@@ -377,10 +288,10 @@ impl McpInstallerServer {
         &self,
         clients: &[String],
         scope_raw: Option<&str>,
-        force: bool,
-        dry_run: bool,
-        remove: bool,
+        action: TaskAction,
+        mode: TaskRunMode,
     ) -> Result<ApplyOutput, ErrorData> {
+        let dry_run = mode == TaskRunMode::Preview;
         if !dry_run && self.config.mutation_policy == MutationPolicy::ReadOnly {
             return Err(ErrorData::invalid_request(
                 "mutating MCP client configs is disabled on this server (MutationPolicy::ReadOnly); use mcp_install_preview or run the CLI",
@@ -396,25 +307,53 @@ impl McpInstallerServer {
             dry_run,
         };
         let names: Vec<String> = self.config.entries.iter().map(|e| e.name.clone()).collect();
-        let task = if remove {
-            Task::Uninstall { names: &names }
-        } else {
-            Task::Install {
+        let task = match action {
+            TaskAction::Uninstall => Task::Uninstall { names: &names },
+            TaskAction::InstallPreserve => Task::Install {
                 entries: &self.config.entries,
-                force,
-            }
+                force: false,
+            },
+            TaskAction::InstallOverwrite => Task::Install {
+                entries: &self.config.entries,
+                force: true,
+            },
         };
         let reports = selected
             .into_iter()
-            .map(|client| report_to_dto(&perform(&job, client, &task)))
+            .map(|client| report_to_dto(perform(&job, client, &task)))
             .collect();
         Ok(ApplyOutput { dry_run, reports })
+    }
+
+    async fn spawn_task(
+        &self,
+        params: ApplyParams,
+        action: TaskAction,
+        mode: TaskRunMode,
+        error_context: &'static str,
+    ) -> Result<Json<ApplyOutput>, ErrorData> {
+        let this = self.clone();
+        let clients = params.clients;
+        let scope = params.scope;
+        let output = match tokio::task::spawn_blocking(move || {
+            this.run_task(&clients, scope.as_deref(), action, mode)
+        })
+        .await
+        {
+            Ok(res) => res?,
+            Err(err) => return Err(rpc_internal_error(error_context, &err)),
+        };
+        Ok(Json(output))
     }
 }
 
 #[tool_router]
 impl McpInstallerServer {
     /// Lists supported MCP clients, detection state, and resolved user-scope config paths.
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] if detecting the host environment fails, `params.clients` contains
+    /// an unknown client ID, or `params.category` is not a recognized client category.
     #[tool(
         name = "mcp_install_clients",
         description = "List all 28 supported MCP clients, whether each is detected on this machine, its config format, and its user-scope config path.",
@@ -455,6 +394,11 @@ impl McpInstallerServer {
     }
 
     /// Checks whether the managed MCP server entries are registered across clients.
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] if detecting the host environment fails, `params.scope` is not
+    /// `"user"` or `"project"`, `params.clients` contains an unknown client ID, or the blocking
+    /// inspection task fails to join.
     #[tool(
         name = "mcp_install_status",
         description = "Inspect whether the managed MCP server entries are registered, drifted, or missing across selected MCP clients without modifying disk.",
@@ -493,6 +437,9 @@ impl McpInstallerServer {
     }
 
     /// Renders a copy-paste configuration snippet or CLI command for one client.
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] when `params.client` does not match any known [`Client`] ID.
     #[tool(
         name = "mcp_install_snippet",
         description = "Render a ready-to-paste JSON, TOML, YAML, or CLI snippet registering this MCP server with a chosen client.",
@@ -509,17 +456,22 @@ impl McpInstallerServer {
         let client = Client::from_id(&params.client).ok_or_else(|| {
             ErrorData::invalid_params(format!("unknown MCP client `{}`", params.client), None)
         })?;
-        let mut entries = self.config.entries.clone();
-        if params.include_extras.unwrap_or(false) {
+        let output = if params.include_extras.unwrap_or(false) {
+            let mut entries = self.config.entries.clone();
             entries.extend(self.config.extra_entries.iter().cloned());
-        }
-        Ok(Json(SnippetOutput {
-            client: client.id().to_owned(),
-            snippet: render_snippet(client, &entries),
-        }))
+            build_snippet_output(client, &entries)
+        } else {
+            build_snippet_output(client, &self.config.entries)
+        };
+        Ok(Json(output))
     }
 
     /// Previews exact file edits or CLI commands without modifying disk.
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] if detecting the host environment fails, `params.scope` is invalid,
+    /// `params.clients` is empty or contains an unknown client ID, or the blocking preview task
+    /// fails to join.
     #[tool(
         name = "mcp_install_preview",
         description = "Dry-run plan showing exact files, CLI commands, warnings, and manual snippets for installing this MCP server into selected clients.",
@@ -533,28 +485,21 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let this = self.clone();
-        let clients = params.clients;
-        let scope = params.scope;
-        let force = params.force.unwrap_or(false);
-        let output = match tokio::task::spawn_blocking(move || {
-            this.run_task(
-                &clients,
-                scope.as_deref(),
-                force,
-                /* dry_run = */ true,
-                /* remove = */ false,
-            )
-        })
-        .await
-        {
-            Ok(res) => res?,
-            Err(err) => return Err(rpc_internal_error("preview task failed", &err)),
+        let action = if params.force.unwrap_or(false) {
+            TaskAction::InstallOverwrite
+        } else {
+            TaskAction::InstallPreserve
         };
-        Ok(Json(output))
+        self.spawn_task(params, action, TaskRunMode::Preview, "preview task failed")
+            .await
     }
 
     /// Installs the managed MCP server entries into selected clients (requires `AllowMutations`).
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] when mutations are disabled by [`MutationPolicy::ReadOnly`], host
+    /// environment detection fails, `params.scope` is invalid, `params.clients` is empty or
+    /// contains an unknown client ID, or the blocking apply task fails to join.
     #[tool(
         name = "mcp_install_apply",
         description = "Register this MCP server with selected clients (requires MutationPolicy::AllowMutations).",
@@ -568,28 +513,21 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let this = self.clone();
-        let clients = params.clients;
-        let scope = params.scope;
-        let force = params.force.unwrap_or(false);
-        let output = match tokio::task::spawn_blocking(move || {
-            this.run_task(
-                &clients,
-                scope.as_deref(),
-                force,
-                /* dry_run = */ false,
-                /* remove = */ false,
-            )
-        })
-        .await
-        {
-            Ok(res) => res?,
-            Err(err) => return Err(rpc_internal_error("apply task failed", &err)),
+        let action = if params.force.unwrap_or(false) {
+            TaskAction::InstallOverwrite
+        } else {
+            TaskAction::InstallPreserve
         };
-        Ok(Json(output))
+        self.spawn_task(params, action, TaskRunMode::Execute, "apply task failed")
+            .await
     }
 
     /// Removes the managed MCP server entries from selected clients (requires `AllowMutations`).
+    ///
+    /// # Errors
+    /// Returns [`ErrorData`] when mutations are disabled by [`MutationPolicy::ReadOnly`], host
+    /// environment detection fails, `params.scope` is invalid, `params.clients` is empty or
+    /// contains an unknown client ID, or the blocking removal task fails to join.
     #[tool(
         name = "mcp_install_remove",
         description = "Remove this MCP server registration from selected clients (requires MutationPolicy::AllowMutations).",
@@ -603,25 +541,25 @@ impl McpInstallerServer {
         &self,
         Parameters(params): Parameters<ApplyParams>,
     ) -> Result<Json<ApplyOutput>, ErrorData> {
-        let this = self.clone();
-        let clients = params.clients;
-        let scope = params.scope;
-        let output = match tokio::task::spawn_blocking(move || {
-            this.run_task(
-                &clients,
-                scope.as_deref(),
-                /* force = */ false,
-                /* dry_run = */ false,
-                /* remove = */ true,
-            )
-        })
+        self.spawn_task(
+            params,
+            TaskAction::Uninstall,
+            TaskRunMode::Execute,
+            "remove task failed",
+        )
         .await
-        {
-            Ok(res) => res?,
-            Err(err) => return Err(rpc_internal_error("remove task failed", &err)),
-        };
-        Ok(Json(output))
     }
+}
+
+fn rpc_parse_clients_error(err: &ParseClientIdsError) -> ErrorData {
+    let data = match err {
+        ParseClientIdsError::Empty => serde_json::json!({ "kind": "empty_clients" }),
+        ParseClientIdsError::Unknown { unknown } => serde_json::json!({
+            "kind": "unknown_clients",
+            "unknown": unknown,
+        }),
+    };
+    ErrorData::invalid_params(err.to_string(), Some(data))
 }
 
 fn rpc_internal_error(context: &str, err: &dyn std::error::Error) -> ErrorData {
@@ -642,281 +580,13 @@ impl ServerHandler for McpInstallerServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
-                self.config.server_name.clone(),
-                self.config.server_version.clone(),
+                self.config.server_name.as_str(),
+                self.config.server_version.as_str(),
             ))
             .with_instructions(
                 "Inspect MCP client configs, render snippets, preview installs, and (when enabled) apply or remove registrations.",
             )
     }
-}
-
-fn kind_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Json => "json",
-        Kind::ClaudeCli => "claude-cli",
-        Kind::Codex => "codex",
-        Kind::Toml => "toml",
-        Kind::TomlArray => "toml-array",
-        Kind::Yaml => "yaml",
-        Kind::GooseYaml => "goose-yaml",
-    }
-}
-
-fn status_label(status: Status) -> &'static str {
-    match status {
-        Status::Added => "added",
-        Status::Replaced => "replaced",
-        Status::Unchanged => "unchanged",
-        Status::Conflict => "conflict",
-        Status::Removed => "removed",
-        Status::Absent => "absent",
-    }
-}
-
-fn report_to_dto(report: &ClientReport) -> ClientReportDto {
-    ClientReportDto {
-        client: report.client.id().to_owned(),
-        location: report.location.clone(),
-        entries: report
-            .entries
-            .iter()
-            .map(|e| EntryReportDto {
-                name: e.name.clone(),
-                status: status_label(e.status).to_owned(),
-            })
-            .collect(),
-        problem: report.problem.as_ref().map(|p| match p {
-            Problem::Refused { reason, .. } | Problem::Failed(reason) => reason.clone(),
-        }),
-        previews: report
-            .preview
-            .iter()
-            .map(|p| match p {
-                Preview::Snippet { heading, text } => format!("{heading}\n{text}"),
-                Preview::Command(cmd) => cmd.clone(),
-            })
-            .collect(),
-        warnings: report.warnings.clone(),
-    }
-}
-
-/// Outcome of probing a registered stdio MCP server using `rmcp`'s `TokioChildProcess`.
-#[cfg(feature = "rmcp-client")]
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct ProbeOutcome {
-    /// Entry name probed (empty when probing a bare [`LaunchSpec`]).
-    pub entry: String,
-    /// Server name returned by the MCP `initialize` handshake.
-    pub server_name: String,
-    /// Server version returned by the MCP `initialize` handshake.
-    pub server_version: String,
-    /// Tool names advertised by `tools/list`.
-    pub tools: Vec<String>,
-}
-
-/// Spawns `spec` over stdio using `rmcp::transport::TokioChildProcess`, completes the MCP
-/// `initialize` handshake, calls `list_tools`, and shuts down cleanly.
-///
-/// # Errors
-/// Returns [`InstallError::ConfigRead`] if spawning, handshake, tool listing, or timeout fails.
-#[cfg(feature = "rmcp-client")]
-pub async fn probe_spec(
-    spec: &LaunchSpec,
-    timeout: std::time::Duration,
-) -> Result<ProbeOutcome, InstallError> {
-    use rmcp::service::ServiceExt;
-    use rmcp::transport::TokioChildProcess;
-    use tokio::process::Command;
-
-    let mut command = Command::new(&spec.command);
-    command.args(&spec.args);
-    for (k, v) in &spec.env {
-        command.env(k, v);
-    }
-    let transport =
-        TokioChildProcess::new(command).map_err(|source| InstallError::CommandSpawn {
-            command: spec.command.clone(),
-            source,
-        })?;
-    let client = tokio::time::timeout(timeout, ().serve(transport))
-        .await
-        .map_err(|source| InstallError::External {
-            context: format!("MCP handshake timed out for `{}`", spec.command),
-            source: Box::new(source),
-        })?
-        .map_err(|source| InstallError::External {
-            context: format!("MCP handshake failed for `{}`", spec.command),
-            source: Box::new(source),
-        })?;
-    let info = client.peer_info();
-    let server_name = info
-        .as_deref()
-        .and_then(|i| i.server_info.as_ref())
-        .map(|s| s.name.clone())
-        .unwrap_or_default();
-    let server_version = info
-        .as_deref()
-        .and_then(|i| i.server_info.as_ref())
-        .map(|s| s.version.clone())
-        .unwrap_or_default();
-    let listed = tokio::time::timeout(timeout, client.list_all_tools())
-        .await
-        .map_err(|source| InstallError::External {
-            context: format!("tools/list timed out for `{}`", spec.command),
-            source: Box::new(source),
-        })?
-        .map_err(|source| InstallError::External {
-            context: format!("tools/list failed for `{}`", spec.command),
-            source: Box::new(source),
-        })?;
-    let tools = listed.into_iter().map(|t| t.name.into_owned()).collect();
-    if let Err(error) = client.cancel().await {
-        tracing::debug!(%error, command = %spec.command, "MCP probe cancel returned error during shutdown");
-    }
-    Ok(ProbeOutcome {
-        entry: String::new(),
-        server_name,
-        server_version,
-        tools,
-    })
-}
-
-/// Complete live MCP inspection report (`initialize`, `tools/list`, `resources/list`, `prompts/list`).
-#[cfg(feature = "rmcp-client")]
-#[derive(Clone, Debug, Serialize)]
-pub struct InspectionOutcome {
-    /// Entry name being inspected (empty when invoked via [`inspect_spec`]).
-    pub entry: String,
-    /// Server name reported during `initialize`.
-    pub server_name: String,
-    /// Server version reported during `initialize`.
-    pub server_version: String,
-    /// Optional server instructions advertised during `initialize`.
-    pub instructions: Option<String>,
-    /// Tool names advertised by `tools/list`.
-    pub tools: Vec<String>,
-    /// Resource URIs advertised by `resources/list` (empty if unsupported).
-    pub resources: Vec<String>,
-    /// Prompt names advertised by `prompts/list` (empty if unsupported).
-    pub prompts: Vec<String>,
-}
-
-/// Spawns `entry` over stdio, completes the MCP `initialize` handshake, and queries tools,
-/// resources, and prompts (library-level MCP Inspector).
-///
-/// # Errors
-/// Returns [`InstallError`] if spawning, handshaking, or `tools/list` fails or times out.
-#[cfg(feature = "rmcp-client")]
-pub async fn inspect_entry(
-    entry: &Entry,
-    timeout: std::time::Duration,
-) -> Result<InspectionOutcome, InstallError> {
-    let mut out = inspect_spec(&entry.spec, timeout).await?;
-    out.entry.clone_from(&entry.name);
-    Ok(out)
-}
-
-/// Spawns `spec` over stdio and inspects its advertised tools, resources, and prompts.
-///
-/// # Errors
-/// Returns [`InstallError`] if spawning, handshaking, or `tools/list` fails or times out.
-#[cfg(feature = "rmcp-client")]
-pub async fn inspect_spec(
-    spec: &LaunchSpec,
-    timeout: std::time::Duration,
-) -> Result<InspectionOutcome, InstallError> {
-    use rmcp::service::ServiceExt;
-    use rmcp::transport::TokioChildProcess;
-    use tokio::process::Command;
-
-    let mut command = Command::new(&spec.command);
-    command.args(&spec.args);
-    for (k, v) in &spec.env {
-        command.env(k, v);
-    }
-    let transport =
-        TokioChildProcess::new(command).map_err(|source| InstallError::CommandSpawn {
-            command: spec.command.clone(),
-            source,
-        })?;
-    let client = tokio::time::timeout(timeout, ().serve(transport))
-        .await
-        .map_err(|source| InstallError::External {
-            context: format!("MCP handshake timed out for `{}`", spec.command),
-            source: Box::new(source),
-        })?
-        .map_err(|source| InstallError::External {
-            context: format!("MCP handshake failed for `{}`", spec.command),
-            source: Box::new(source),
-        })?;
-    let info = client.peer_info();
-    let server_name = info
-        .as_deref()
-        .and_then(|i| i.server_info.as_ref())
-        .map(|s| s.name.clone())
-        .unwrap_or_default();
-    let server_version = info
-        .as_deref()
-        .and_then(|i| i.server_info.as_ref())
-        .map(|s| s.version.clone())
-        .unwrap_or_default();
-    let instructions = info.as_deref().and_then(|i| i.instructions.clone());
-    let tools = tokio::time::timeout(timeout, client.list_all_tools())
-        .await
-        .map_err(|source| InstallError::External {
-            context: format!("tools/list timed out for `{}`", spec.command),
-            source: Box::new(source),
-        })?
-        .map_err(|source| InstallError::External {
-            context: format!("tools/list failed for `{}`", spec.command),
-            source: Box::new(source),
-        })?
-        .into_iter()
-        .map(|t| t.name.into_owned())
-        .collect();
-    let resources = match tokio::time::timeout(timeout, client.list_all_resources()).await {
-        Ok(Ok(list)) => list.into_iter().map(|r| r.uri).collect(),
-        Ok(Err(error)) => {
-            tracing::debug!(%error, command = %spec.command, "resources/list unavailable");
-            Vec::new()
-        }
-        Err(_) => Vec::new(),
-    };
-    let prompts = match tokio::time::timeout(timeout, client.list_all_prompts()).await {
-        Ok(Ok(list)) => list.into_iter().map(|p| p.name).collect(),
-        Ok(Err(error)) => {
-            tracing::debug!(%error, command = %spec.command, "prompts/list unavailable");
-            Vec::new()
-        }
-        Err(_) => Vec::new(),
-    };
-    if let Err(error) = client.cancel().await {
-        tracing::debug!(%error, command = %spec.command, "MCP inspect cancel returned error");
-    }
-    Ok(InspectionOutcome {
-        entry: String::new(),
-        server_name,
-        server_version,
-        instructions,
-        tools,
-        resources,
-        prompts,
-    })
-}
-
-/// Probes `entry` via [`probe_spec`] and populates [`ProbeOutcome::entry`].
-///
-/// # Errors
-/// Propagates any error returned by [`probe_spec`].
-#[cfg(feature = "rmcp-client")]
-pub async fn probe_entry(
-    entry: &Entry,
-    timeout: std::time::Duration,
-) -> Result<ProbeOutcome, InstallError> {
-    let mut outcome = probe_spec(&entry.spec, timeout).await?;
-    outcome.entry.clone_from(&entry.name);
-    Ok(outcome)
 }
 
 #[cfg(test)]

@@ -42,6 +42,10 @@ pub mod auth;
 pub mod backup;
 #[path = "core/client.rs"]
 pub mod client;
+#[path = "core/client_data/meta.rs"]
+pub(crate) mod client_meta;
+#[path = "core/client_data/paths.rs"]
+pub(crate) mod client_paths;
 #[path = "ecosystem/coop.rs"]
 pub mod coop;
 #[path = "health/diagnostics.rs"]
@@ -52,6 +56,8 @@ pub mod dock;
 pub mod docker;
 #[path = "health/doctor.rs"]
 pub mod doctor;
+#[path = "health/doctor_audit.rs"]
+pub(crate) mod doctor_audit;
 #[path = "core/entry.rs"]
 pub mod entry;
 #[path = "core/env.rs"]
@@ -119,6 +125,9 @@ pub mod yamlfile;
 #[path = "adapters/rmcp_integration.rs"]
 pub mod rmcp_integration;
 #[cfg(feature = "rmcp")]
+#[path = "adapters/rmcp_support.rs"]
+pub(crate) mod rmcp_support;
+#[cfg(feature = "rmcp")]
 pub use rmcp_integration as rmcp;
 
 #[cfg(feature = "rmcp-router")]
@@ -150,7 +159,9 @@ pub use backup::{
     BackupInfo, BackupPolicy, BinaryInstallMethod, backup_config, detect_binary_install_method,
     list_backups, restore_backup, upgrade_registered_entries,
 };
-pub use client::{Client, ClientCategory, Kind, parse_client_ids, parse_clients};
+pub use client::{
+    Client, ClientCategory, Kind, ParseClientIdsError, parse_client_ids, parse_clients,
+};
 pub use coop::{
     CoopHubInstallReport, CoopHubReport, CoopHubSpec, generate_coop_hub, install_coop_hub,
 };
@@ -158,11 +169,12 @@ pub use diagnostics::{ClientDiagnostic, DiagnosticsBundle, collect_diagnostics};
 pub use dock::{Dock, audit_detected, detected_clients, dock};
 pub use doctor::{
     AuditIssue, AuditIssueCode, AuditReport, DoctorFinding, DoctorIssueKind, DoctorReport,
-    DoctorSeverity, IssueSeverity, audit_all_clients, diagnose, doctor_fix,
+    DoctorSeverity, IssueSeverity, RepairMode, audit_all_clients, diagnose, doctor_fix,
 };
-pub use entry::{Decision, Entry, Existing, LaunchSpec, decide};
+pub use entry::{Decision, Entry, Existing, LaunchSpec, OverwriteMode, decide};
 pub use env::{Env, Os, absolute, registration_binary};
 pub use error::{ErrorReport, InstallError, build_source_excerpt, extract_line_col};
+pub use fsx::DryRunMode;
 pub use harness::{HarnessPreset, HarnessReport, HarnessSpec, generate_harness};
 pub use integrations::{
     ExternalToolIntegration, IntegrationKind, detect_installed_tools, filter_by_kind,
@@ -192,9 +204,10 @@ pub use protocol::{
     InstallMethod, InstallOptions, Protocol, ServerKind, ServerTarget, install_target,
 };
 pub use report::{
-    ClientReport, EntryReport, Preview, Problem, Status, check_name, exit_code, print_reports,
+    ClientReport, EntryReport, Preview, Problem, ReportMode, Status, check_name, exit_code,
+    print_reports,
 };
-pub use runner::{NoRunner, Runner, SystemRunner};
+pub use runner::{NoRunner, RunError, Runner, SystemRunner};
 pub use secrets::{
     SecretRef, audit_env_secrets, resolve_secret, store_keychain_secret, write_secret_file,
 };
@@ -212,6 +225,6 @@ pub use sync::{
     save_history_snapshot, sync_clients, workspace_overview,
 };
 pub use web_clients::{
-    ServerLocation, WebClient, WebClientSetup, antigravity_remote_setup, generate_web_client_setup,
-    local_self_hosted_http, remote_server,
+    HttpScheme, RemoteTransport, ServerLocation, WebClient, WebClientSetup,
+    antigravity_remote_setup, generate_web_client_setup, local_self_hosted_http, remote_server,
 };

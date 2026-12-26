@@ -13,7 +13,7 @@ use serde::Serialize;
 use crate::env::Env;
 use crate::error::InstallError;
 use crate::external::Cmd;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 
 /// Containerized MCP server definition for Docker MCP Toolkit / Gateway catalogs.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -139,8 +139,8 @@ pub struct DockerInstallReport {
 }
 
 /// Writes `~/.docker/mcp/servers/<name>.yaml` atomically and registers it in `catalog` via
-/// `docker mcp catalog add <catalog> <name> <yaml>` when `dry_run` is `false` and `docker` is
-/// available on `PATH`.
+/// `docker mcp catalog add <catalog> <name> <yaml>` when `mode` is [`DryRunMode::Apply`] and
+/// `docker` is available on `PATH`.
 ///
 /// # Errors
 /// Returns [`InstallError::ConfigRead`] if writing the YAML descriptor fails.
@@ -148,7 +148,7 @@ pub fn install_docker_server(
     env: &Env,
     catalog: &str,
     spec: &DockerServerSpec,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<DockerInstallReport, InstallError> {
     let yaml_path = server_yaml_path(env, &spec.name);
     let yaml = render_docker_yaml(spec);
@@ -165,7 +165,7 @@ pub fn install_docker_server(
         cwd: None,
     };
     let catalog_command = cmd.display();
-    if dry_run {
+    if mode.is_dry_run() {
         return Ok(DockerInstallReport {
             yaml_path,
             yaml,
@@ -261,7 +261,7 @@ mod tests {
             .args(["mcp"])
             .env("LOG_LEVEL", "info");
 
-        let report = install_docker_server(&env, "local", &spec, false).unwrap();
+        let report = install_docker_server(&env, "local", &spec, DryRunMode::Apply).unwrap();
         assert!(report.yaml_path.exists());
         assert!(!report.catalog_registered);
         assert!(report.yaml.contains("name: demo-tool\n"));

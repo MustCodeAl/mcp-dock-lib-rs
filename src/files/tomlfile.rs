@@ -12,10 +12,11 @@ use std::path::Path;
 
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, value};
 
-use super::entry::{Decision, Entry, Existing, LaunchSpec, decide};
-use super::fsx;
-use super::jsonfile::Applied;
-use super::report::{EntryReport, InstallError, Preview, Problem, Status};
+use super::entry::{Entry, Existing, LaunchSpec};
+use super::fsx::{self, DryRunMode};
+pub use super::jsonfile::Op;
+use super::jsonfile::{Applied, plan_ops};
+use super::report::{InstallError, Preview, Problem};
 
 pub(super) const KEY: &str = "mcp_servers";
 
@@ -125,31 +126,41 @@ pub fn snippet(entries: &[&Entry]) -> String {
     doc.to_string()
 }
 
-/// One change to the servers of the file.
-#[derive(Clone, Copy, Debug)]
-pub enum Op<'a> {
-    /// Add the entry, or replace a different one of that name when `force` is set.
-    Upsert {
-        /// Normalized server table inserted under `name`.
-        entry: &'a Entry,
-        /// Whether a different entry of that name may be replaced.
-        force: bool,
-    },
-    /// Remove the entry called `name`.
-    Remove {
-        /// The entry's name.
-        name: &'a str,
-    },
+fn preview_toml_changes(
+    path: &Path,
+    write: &[&Entry],
+    remove: &[&str],
+    render_write: fn(&[&Entry]) -> String,
+    format_remove: fn(&str) -> String,
+) -> Vec<Preview> {
+    let mut preview = Vec::new();
+    if !write.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would write to {}", path.display()),
+            text: render_write(write),
+        });
+    }
+    if !remove.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would remove from {}", path.display()),
+            text: remove
+                .iter()
+                .map(|name| format_remove(name))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+    }
+    preview
 }
 
-/// Applies `ops` to the file at `path` in one read and one write, or shows them when
-/// `dry_run` is set. A file that needs no change is neither backed up nor written.
+/// Applies `ops` to the file at `path` in one read and one write, or previews them when
+/// `mode` is [`DryRunMode::DryRun`]. A file that needs no change is neither backed up nor written.
 ///
 /// # Errors
 ///
 /// [`Problem::Refused`] when the file is not TOML; [`Problem::Failed`] when it cannot be read
 /// or written.
-pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Problem> {
+pub fn apply(path: &Path, ops: &[Op<'_>], mode: DryRunMode) -> Result<Applied, Problem> {
     let mut doc = load(path)?;
     let existing = existing_of(&doc).map_err(|why| {
         Problem::refused(format!(
@@ -157,64 +168,17 @@ pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Prob
             path.display()
         ))
     })?;
-    let mut reports = Vec::new();
-    let mut write: Vec<&Entry> = Vec::new();
-    let mut remove: Vec<&str> = Vec::new();
-    for op in ops {
-        match *op {
-            Op::Upsert { entry, force } => {
-                let status = match decide(existing.get(&entry.name), &entry.spec, force) {
-                    Decision::Add => Status::Added,
-                    Decision::Replace => Status::Replaced,
-                    Decision::Unchanged => Status::Unchanged,
-                    Decision::Conflict => Status::Conflict,
-                };
-                if matches!(status, Status::Added | Status::Replaced) {
-                    write.push(entry);
-                }
-                reports.push(EntryReport {
-                    name: entry.name.clone(),
-                    status,
-                });
-            }
-            Op::Remove { name } => {
-                let status = if existing.contains_key(name) {
-                    remove.push(name);
-                    Status::Removed
-                } else {
-                    Status::Absent
-                };
-                reports.push(EntryReport {
-                    name: name.to_owned(),
-                    status,
-                });
-            }
-        }
-    }
+    let (reports, write, remove) = plan_ops(&existing, ops);
     if write.is_empty() && remove.is_empty() {
         return Ok(Applied {
             reports,
             preview: Vec::new(),
         });
     }
-    if dry_run {
-        let mut preview = Vec::new();
-        if !write.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would write to {}", path.display()),
-                text: snippet(&write),
-            });
-        }
-        if !remove.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would remove from {}", path.display()),
-                text: remove
-                    .iter()
-                    .map(|name| format!("{KEY}.{name}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            });
-        }
+    if mode.is_dry_run() {
+        let preview = preview_toml_changes(path, &write, &remove, snippet, |name| {
+            format!("{KEY}.{name}")
+        });
         return Ok(Applied { reports, preview });
     }
     // A blank line before a table added to a file that has content.
@@ -350,7 +314,7 @@ pub fn snippet_array(entries: &[&Entry]) -> String {
 ///
 /// [`Problem::Refused`] when the file is not valid TOML or `mcp_servers` is not an array of
 /// tables; [`Problem::Failed`] when it cannot be read or written.
-pub fn apply_array(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Problem> {
+pub fn apply_array(path: &Path, ops: &[Op<'_>], mode: DryRunMode) -> Result<Applied, Problem> {
     let mut doc = load(path)?;
     let existing = existing_array_of(&doc).map_err(|why| {
         Problem::refused(format!(
@@ -358,64 +322,17 @@ pub fn apply_array(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied
             path.display()
         ))
     })?;
-    let mut reports = Vec::new();
-    let mut write: Vec<&Entry> = Vec::new();
-    let mut remove: Vec<&str> = Vec::new();
-    for op in ops {
-        match *op {
-            Op::Upsert { entry, force } => {
-                let status = match decide(existing.get(&entry.name), &entry.spec, force) {
-                    Decision::Add => Status::Added,
-                    Decision::Replace => Status::Replaced,
-                    Decision::Unchanged => Status::Unchanged,
-                    Decision::Conflict => Status::Conflict,
-                };
-                if matches!(status, Status::Added | Status::Replaced) {
-                    write.push(entry);
-                }
-                reports.push(EntryReport {
-                    name: entry.name.clone(),
-                    status,
-                });
-            }
-            Op::Remove { name } => {
-                let status = if existing.contains_key(name) {
-                    remove.push(name);
-                    Status::Removed
-                } else {
-                    Status::Absent
-                };
-                reports.push(EntryReport {
-                    name: name.to_owned(),
-                    status,
-                });
-            }
-        }
-    }
+    let (reports, write, remove) = plan_ops(&existing, ops);
     if write.is_empty() && remove.is_empty() {
         return Ok(Applied {
             reports,
             preview: Vec::new(),
         });
     }
-    if dry_run {
-        let mut preview = Vec::new();
-        if !write.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would write to {}", path.display()),
-                text: snippet_array(&write),
-            });
-        }
-        if !remove.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would remove from {}", path.display()),
-                text: remove
-                    .iter()
-                    .map(|name| format!("[[{KEY}]] name = \"{name}\""))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            });
-        }
+    if mode.is_dry_run() {
+        let preview = preview_toml_changes(path, &write, &remove, snippet_array, |name| {
+            format!("[[{KEY}]] name = \"{name}\"")
+        });
         return Ok(Applied { reports, preview });
     }
     let aot = array_servers_mut(&mut doc)?;

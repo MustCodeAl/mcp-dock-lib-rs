@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::apply::{Job, Scope, Task, perform};
 use crate::client::Client;
-use crate::entry::{Entry, LaunchSpec};
+use crate::entry::{Entry, LaunchSpec, OverwriteMode};
 use crate::env::{Env, registration_binary};
 use crate::error::InstallError;
 use crate::paths::{
@@ -170,17 +170,17 @@ impl Dock {
         self
     }
 
-    /// Overwrites an existing conflicting entry of the same name when installing.
+    /// Controls whether an existing conflicting entry of the same name is overwritten.
     #[must_use]
-    pub const fn force(mut self, force: bool) -> Self {
-        self.force = force;
+    pub const fn force(mut self, mode: OverwriteMode) -> Self {
+        self.force = mode.is_overwrite();
         self
     }
 
-    /// Previews planned edits and commands without touching disk or running client CLIs.
+    /// Enables preview-only dry-run mode (no files written or client CLIs executed).
     #[must_use]
-    pub const fn dry_run(mut self, dry_run: bool) -> Self {
-        self.dry_run = dry_run;
+    pub const fn dry_run(mut self) -> Self {
+        self.dry_run = true;
         self
     }
 

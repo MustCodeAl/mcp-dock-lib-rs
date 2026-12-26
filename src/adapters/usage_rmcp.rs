@@ -12,6 +12,7 @@
 //! # }
 //! ```
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -36,7 +37,6 @@ use crate::error::InstallError;
 /// One generated MCP tool mapped back to its CLI subcommand path and argument metadata.
 #[derive(Clone, Debug)]
 struct MappedCommand {
-    tool: Tool,
     cmd_path: Vec<String>,
     args: Vec<ArgMapping>,
     flags: Vec<FlagMapping>,
@@ -51,7 +51,7 @@ struct ArgMapping {
 #[derive(Clone, Debug)]
 struct FlagMapping {
     key: String,
-    long: String,
+    long_flag: String,
     takes_value: bool,
     variadic: bool,
 }
@@ -61,10 +61,10 @@ struct FlagMapping {
 #[must_use]
 pub fn usage_tools(spec: &Spec) -> Vec<Tool> {
     let skip = BTreeSet::new();
-    collect_commands(&spec.cmd, &[], &skip)
-        .into_iter()
-        .map(|m| m.tool)
-        .collect()
+    let mut prefix = Vec::new();
+    let mut out = Vec::new();
+    collect_commands(&spec.cmd, &mut prefix, &skip, &mut out);
+    out.into_iter().map(|(tool, _)| tool).collect()
 }
 
 /// `rmcp` [`ServerHandler`] synthesized directly from a `usage-rs` CLI specification.
@@ -112,27 +112,28 @@ impl UsageMcpServer {
     #[must_use]
     pub fn from_spec(spec: &Spec, binary: impl Into<PathBuf>, skip_commands: &[&str]) -> Self {
         let skip: BTreeSet<&str> = skip_commands.iter().copied().collect();
-        let mapped = collect_commands(&spec.cmd, &[], &skip);
+        let mut prefix = Vec::new();
+        let mut mapped = Vec::new();
+        collect_commands(&spec.cmd, &mut prefix, &skip, &mut mapped);
         let mut commands = BTreeMap::new();
         let mut tool_list = Vec::with_capacity(mapped.len());
-        for entry in mapped {
-            let name = entry.tool.name.clone().into_owned();
-            tool_list.push(entry.tool.clone());
-            commands.insert(name, entry);
+        for (tool, mapping) in mapped {
+            commands.insert(tool.name.as_ref().to_owned(), mapping);
+            tool_list.push(tool);
         }
-        let name = if spec.bin.is_empty() {
-            if spec.name.is_empty() {
-                "usage-cli".to_owned()
-            } else {
-                spec.name.clone()
-            }
+        let name = if !spec.bin.is_empty() {
+            spec.bin.as_str()
+        } else if !spec.name.is_empty() {
+            spec.name.as_str()
         } else {
-            spec.bin.clone()
-        };
-        let version = spec.version.clone().unwrap_or_else(|| "0.1.0".to_owned());
-        let instructions = spec.about.clone().unwrap_or_else(|| {
-            format!("MCP wrapper generated automatically from `{name}` Usage CLI spec.")
-        });
+            "usage-cli"
+        }
+        .to_owned();
+        let version = spec.version.as_deref().unwrap_or("0.1.0").to_owned();
+        let instructions = spec.about.as_deref().map_or_else(
+            || format!("MCP wrapper generated automatically from `{name}` Usage CLI spec."),
+            str::to_owned,
+        );
         Self {
             name,
             version,
@@ -149,11 +150,15 @@ impl UsageMcpServer {
         &self.tool_list
     }
 
-    fn build_argv(
-        mapping: &MappedCommand,
-        arguments: Option<&Map<String, Value>>,
-    ) -> Result<Vec<String>, ErrorData> {
-        let mut argv = mapping.cmd_path.clone();
+    fn build_argv<'a>(
+        mapping: &'a MappedCommand,
+        arguments: Option<&'a Map<String, Value>>,
+    ) -> Result<Vec<Cow<'a, str>>, ErrorData> {
+        let mut argv: Vec<Cow<'a, str>> = mapping
+            .cmd_path
+            .iter()
+            .map(|segment| Cow::Borrowed(segment.as_str()))
+            .collect();
         if let Some(map) = arguments {
             for flag in &mapping.flags {
                 let Some(val) = map.get(&flag.key) else {
@@ -164,7 +169,7 @@ impl UsageMcpServer {
                 }
                 if !flag.takes_value {
                     if val.as_bool() == Some(true) {
-                        argv.push(format!("--{}", flag.long));
+                        argv.push(Cow::Borrowed(flag.long_flag.as_str()));
                     }
                 } else if flag.variadic {
                     let items = val.as_array().ok_or_else(|| {
@@ -174,11 +179,11 @@ impl UsageMcpServer {
                         )
                     })?;
                     for item in items {
-                        argv.push(format!("--{}", flag.long));
+                        argv.push(Cow::Borrowed(flag.long_flag.as_str()));
                         argv.push(value_to_cli_string(item));
                     }
                 } else {
-                    argv.push(format!("--{}", flag.long));
+                    argv.push(Cow::Borrowed(flag.long_flag.as_str()));
                     argv.push(value_to_cli_string(val));
                 }
             }
@@ -201,7 +206,7 @@ impl UsageMcpServer {
                     for item in items {
                         let s = value_to_cli_string(item);
                         if !needs_sep && s.starts_with('-') {
-                            argv.push("--".to_owned());
+                            argv.push(Cow::Borrowed("--"));
                             needs_sep = true;
                         }
                         argv.push(s);
@@ -209,7 +214,7 @@ impl UsageMcpServer {
                 } else {
                     let s = value_to_cli_string(val);
                     if !needs_sep && s.starts_with('-') {
-                        argv.push("--".to_owned());
+                        argv.push(Cow::Borrowed("--"));
                         needs_sep = true;
                     }
                     argv.push(s);
@@ -227,8 +232,11 @@ impl UsageMcpServer {
 impl ServerHandler for UsageMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new(self.name.clone(), self.version.clone()))
-            .with_instructions(self.instructions.clone())
+            .with_server_info(Implementation::new(
+                self.name.as_str(),
+                self.version.as_str(),
+            ))
+            .with_instructions(self.instructions.as_str())
     }
 
     fn list_tools(
@@ -258,7 +266,7 @@ impl ServerHandler for UsageMcpServer {
             };
             let argv = Self::build_argv(mapping, request.arguments.as_ref())?;
             let output = match tokio::process::Command::new(&self.binary)
-                .args(&argv)
+                .args(argv.iter().map(Cow::as_ref))
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -294,35 +302,41 @@ impl ServerHandler for UsageMcpServer {
     }
 }
 
-fn collect_commands(
-    cmd: &SpecCommand,
-    prefix: &[String],
+fn collect_commands<'a>(
+    cmd: &'a SpecCommand,
+    prefix: &mut Vec<&'a str>,
     skip: &BTreeSet<&str>,
-) -> Vec<MappedCommand> {
-    let mut out = Vec::new();
+    out: &mut Vec<(Tool, MappedCommand)>,
+) {
     for (sub_name, sub) in &cmd.subcommands {
         if sub.hide || skip.contains(sub_name.as_str()) {
             continue;
         }
-        let mut path = prefix.to_vec();
-        path.push(sub_name.clone());
-        let joined = path.join(" ");
-        if skip.contains(joined.as_str()) {
-            continue;
+        prefix.push(sub_name.as_str());
+        if !skip.contains(prefix.join(" ").as_str()) {
+            collect_visible_command(sub, prefix, skip, out);
         }
-        if sub.subcommands.values().any(|child| !child.hide) {
-            out.extend(collect_commands(sub, &path, skip));
-            if !sub.subcommand_required && (!sub.args.is_empty() || !sub.flags.is_empty()) {
-                out.push(build_mapped_command(sub, &path));
-            }
-        } else {
-            out.push(build_mapped_command(sub, &path));
-        }
+        prefix.pop();
     }
-    out
 }
 
-fn build_mapped_command(cmd: &SpecCommand, path: &[String]) -> MappedCommand {
+fn collect_visible_command<'a>(
+    sub: &'a SpecCommand,
+    prefix: &mut Vec<&'a str>,
+    skip: &BTreeSet<&str>,
+    out: &mut Vec<(Tool, MappedCommand)>,
+) {
+    if !sub.subcommands.values().any(|child| !child.hide) {
+        out.push(build_mapped_command(sub, prefix));
+        return;
+    }
+    collect_commands(sub, prefix, skip, out);
+    if !sub.subcommand_required && (!sub.args.is_empty() || !sub.flags.is_empty()) {
+        out.push(build_mapped_command(sub, prefix));
+    }
+}
+
+fn build_mapped_command(cmd: &SpecCommand, path: &[&str]) -> (Tool, MappedCommand) {
     let tool_name = path
         .iter()
         .map(|s| s.replace('-', "_"))
@@ -341,11 +355,11 @@ fn build_mapped_command(cmd: &SpecCommand, path: &[String]) -> MappedCommand {
     let mut arg_maps = Vec::new();
 
     for flag in &cmd.flags {
-        if let Some((key, schema, fm)) = flag_schema(flag) {
+        if let Some((schema, fm)) = flag_schema(flag) {
             if flag.required {
-                required.push(Value::String(key.clone()));
+                required.push(json!(&fm.key));
             }
-            properties.insert(key, schema);
+            properties.insert(fm.key.clone(), schema);
             flag_maps.push(fm);
         }
     }
@@ -356,7 +370,7 @@ fn build_mapped_command(cmd: &SpecCommand, path: &[String]) -> MappedCommand {
         let key = sanitize_key(&arg.name);
         let schema = arg_schema(arg);
         if arg.required {
-            required.push(Value::String(key.clone()));
+            required.push(json!(&key));
         }
         properties.insert(key.clone(), schema);
         arg_maps.push(ArgMapping {
@@ -376,15 +390,17 @@ fn build_mapped_command(cmd: &SpecCommand, path: &[String]) -> MappedCommand {
     let tool =
         Tool::new(tool_name, description, Arc::new(schema_obj)).with_annotations(annotations);
 
-    MappedCommand {
+    (
         tool,
-        cmd_path: path.to_vec(),
-        args: arg_maps,
-        flags: flag_maps,
-    }
+        MappedCommand {
+            cmd_path: path.iter().map(|segment| (*segment).to_owned()).collect(),
+            args: arg_maps,
+            flags: flag_maps,
+        },
+    )
 }
 
-fn flag_schema(flag: &SpecFlag) -> Option<(String, Value, FlagMapping)> {
+fn flag_schema(flag: &SpecFlag) -> Option<(Value, FlagMapping)> {
     if flag.hide || flag.builtin {
         return None;
     }
@@ -415,11 +431,10 @@ fn flag_schema(flag: &SpecFlag) -> Option<(String, Value, FlagMapping)> {
         obj.insert("default".to_owned(), json!(default));
     }
     Some((
-        key.clone(),
         Value::Object(obj),
         FlagMapping {
             key,
-            long: long.clone(),
+            long_flag: format!("--{long}"),
             takes_value,
             variadic: flag.var,
         },
@@ -448,15 +463,10 @@ fn arg_schema(arg: &SpecArg) -> Value {
 }
 
 fn insert_choices(obj: &mut Map<String, Value>, arg: &SpecArg) {
-    if let Some(choices) = &arg.choices {
-        let vals: Vec<Value> = choices
-            .choices
-            .iter()
-            .map(|c| Value::String(c.clone()))
-            .collect();
-        if !vals.is_empty() {
-            obj.insert("enum".to_owned(), Value::Array(vals));
-        }
+    if let Some(choices) = &arg.choices
+        && !choices.choices.is_empty()
+    {
+        obj.insert("enum".to_owned(), json!(&choices.choices));
     }
 }
 
@@ -480,12 +490,12 @@ fn sanitize_key(raw: &str) -> String {
     raw.replace('-', "_")
 }
 
-fn value_to_cli_string(value: &Value) -> String {
+fn value_to_cli_string(value: &Value) -> Cow<'_, str> {
     match value {
-        Value::String(s) => s.clone(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        other => other.to_string(),
+        Value::String(s) => Cow::Borrowed(s.as_str()),
+        Value::Bool(b) => Cow::Owned(b.to_string()),
+        Value::Number(n) => Cow::Owned(n.to_string()),
+        other => Cow::Owned(other.to_string()),
     }
 }
 

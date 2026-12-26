@@ -15,7 +15,7 @@ use crate::apply::Scope;
 use crate::client::Client;
 use crate::env::Env;
 use crate::error::InstallError;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 
 /// Kind of companion guidance file installed alongside an MCP server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -161,7 +161,7 @@ pub fn install_companions(
     clients: &[Client],
     scope: Scope,
     assets: &[CompanionAsset],
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<Vec<CompanionReport>, InstallError> {
     let mut reports = Vec::new();
     for &client in clients {
@@ -195,7 +195,7 @@ pub fn install_companions(
             };
             let status = if prev.as_deref() == Some(next_content.as_str()) {
                 "unchanged"
-            } else if dry_run {
+            } else if mode.is_dry_run() {
                 "dry-run"
             } else {
                 fsx::replace(&path, next_content.as_bytes()).map_err(|source| {
@@ -233,7 +233,7 @@ pub fn remove_companions(
     clients: &[Client],
     scope: Scope,
     assets: &[CompanionAsset],
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<Vec<CompanionReport>, InstallError> {
     let mut reports = Vec::new();
     for &client in clients {
@@ -267,14 +267,14 @@ pub fn remove_companions(
                     });
                     continue;
                 };
-                if !dry_run {
+                if !mode.is_dry_run() {
                     fsx::replace(&path, updated.as_bytes()).map_err(|source| InstallError::Io {
                         path: Some(path.clone()),
                         context: "cannot update companion file".to_owned(),
                         source,
                     })?;
                 }
-            } else if !dry_run {
+            } else if !mode.is_dry_run() {
                 fs::remove_file(&path).map_err(|source| InstallError::Io {
                     path: Some(path.clone()),
                     context: "cannot remove companion file".to_owned(),
@@ -286,7 +286,11 @@ pub fn remove_companions(
                 kind: asset.kind,
                 name: asset.name.clone(),
                 path,
-                status: if dry_run { "dry-run" } else { "removed" },
+                status: if mode.is_dry_run() {
+                    "dry-run"
+                } else {
+                    "removed"
+                },
             });
         }
     }
@@ -380,15 +384,27 @@ mod tests {
             CompanionAsset::from_inline(CompanionKind::Agent, "demo-helper", "# Helper Agent"),
         ];
 
-        let installed =
-            install_companions(&env, &[Client::Cursor], Scope::Project, &assets, false).unwrap();
+        let installed = install_companions(
+            &env,
+            &[Client::Cursor],
+            Scope::Project,
+            &assets,
+            DryRunMode::Apply,
+        )
+        .unwrap();
         assert_eq!(installed.len(), 3);
         let text = fs::read_to_string(&agents_md).unwrap();
         assert!(text.contains("Keep me."));
         assert!(text.contains("Call `demo_check`."));
 
-        let removed =
-            remove_companions(&env, &[Client::Cursor], Scope::Project, &assets, false).unwrap();
+        let removed = remove_companions(
+            &env,
+            &[Client::Cursor],
+            Scope::Project,
+            &assets,
+            DryRunMode::Apply,
+        )
+        .unwrap();
         assert_eq!(removed.len(), 3);
         let after = fs::read_to_string(&agents_md).unwrap();
         assert!(after.contains("Keep me."));

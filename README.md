@@ -43,7 +43,7 @@ use mcp_dock_lib_rs::{Scope, dock};
 let reports = dock("my-tool", ["mcp"])
     .env("MY_TOOL_MODE", "fast")
     .scope(Scope::User)
-    .dry_run(true)
+    .dry_run()
     .install_detected()?;
 ```
 
@@ -64,7 +64,8 @@ To repair entries against an expected list, call `diagnose` and `doctor_fix`.
 
 ```rust
 use mcp_dock_lib_rs::{
-    Client, Env, Scope, rollback_to_snapshot, save_history_snapshot, sync_clients,
+    Client, DryRunMode, Env, OverwriteMode, Scope, rollback_to_snapshot, save_history_snapshot,
+    sync_clients,
 };
 
 let env = Env::detect()?;
@@ -75,8 +76,8 @@ if let Some(snap) = save_history_snapshot(&env, Client::Cursor, Scope::User, "be
         Client::ClaudeCode,
         &[Client::Cursor, Client::Antigravity],
         Scope::User,
-        false,
-        false,
+        OverwriteMode::Preserve,
+        DryRunMode::Apply,
     )?;
     // Restore the exact previous config file at any time:
     rollback_to_snapshot(&env, Client::Cursor, Scope::User, &snap.id)?;
@@ -87,7 +88,7 @@ if let Some(snap) = save_history_snapshot(&env, Client::Cursor, Scope::User, "be
 
 ```rust
 use mcp_dock_lib_rs::{
-    Client, Env, InstallMethod, InstallOptions, Scope, ServerTarget,
+    Client, DryRunMode, Env, InstallMethod, InstallOptions, Scope, ServerTarget,
     install_agent_skill, install_target,
 };
 
@@ -104,7 +105,7 @@ install_target(&env, Client::Cursor, "my-tool", &target, InstallOptions {
 // Writes ~/.agents/skills/my-tool/SKILL.md and mirrors to selected clients:
 install_agent_skill(
     &env, Scope::User, "my-tool", "# My Tool\nUse my-tool MCP.\n",
-    &[Client::Antigravity, Client::Cursor], false,
+    &[Client::Antigravity, Client::Cursor], DryRunMode::Apply,
 )?;
 ```
 

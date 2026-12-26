@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::client::Client;
 use crate::error::InstallError;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 use crate::os_integrations::{generate_launchd_plist, generate_systemd_user_unit};
 use crate::plugin_gen::GeneratedFile;
 use crate::protocol::ServerTarget;
@@ -121,7 +121,7 @@ pub struct HarnessReport {
 pub fn generate_harness(
     out_dir: &Path,
     spec: &HarnessSpec,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<HarnessReport, InstallError> {
     validate_safe_name(&spec.name)?;
     for (srv_name, _) in &spec.servers {
@@ -281,7 +281,7 @@ pub fn generate_harness(
 
     let mut files = Vec::with_capacity(planned.len());
     for (path, content) in planned {
-        if !dry_run {
+        if !mode.is_dry_run() {
             fsx::replace(&path, content.as_bytes()).map_err(|source| InstallError::Io {
                 path: Some(path.clone()),
                 context: "cannot write harness file".to_owned(),
@@ -290,7 +290,7 @@ pub fn generate_harness(
         }
         files.push(GeneratedFile {
             path,
-            written: !dry_run,
+            written: !mode.is_dry_run(),
         });
     }
 
@@ -314,7 +314,7 @@ mod tests {
                 ServerTarget::local_binary("/usr/local/bin/demo-mcp", ["mcp"]),
             )],
         );
-        let report = generate_harness(dir.path(), &spec, false).expect("generate");
+        let report = generate_harness(dir.path(), &spec, DryRunMode::Apply).expect("generate");
         assert!(report.files.iter().all(|f| f.written));
         assert!(dir.path().join("mcp-dock.harness.toml").exists());
         assert!(dir.path().join("policy.json").exists());

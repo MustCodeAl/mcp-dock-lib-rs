@@ -35,8 +35,8 @@ With explicit scope, env vars, dry-run, or force overwrite:
 let reports = mcp_dock_lib_rs::dock("my-tool", ["mcp"])
     .env("LOG_LEVEL", "info")
     .scope(mcp_dock_lib_rs::Scope::User)
-    .force(true)
-    .dry_run(true)
+    .force(mcp_dock_lib_rs::OverwriteMode::Overwrite)
+    .dry_run()
     .install_detected()?;
 ```
 

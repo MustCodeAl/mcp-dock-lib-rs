@@ -124,6 +124,24 @@ pub fn plan(input: &PlanInput<'_>) -> Vec<Entry> {
     entries
 }
 
+/// Controls how an installation handles an existing conflicting entry of the same name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OverwriteMode {
+    /// Preserve an existing conflicting entry and report [`Decision::Conflict`].
+    #[default]
+    Preserve,
+    /// Replace an existing conflicting entry with the new specification.
+    Overwrite,
+}
+
+impl OverwriteMode {
+    /// Returns `true` when existing conflicting entries should be replaced.
+    #[must_use]
+    pub const fn is_overwrite(self) -> bool {
+        matches!(self, Self::Overwrite)
+    }
+}
+
 /// What to do with one entry on install.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -138,15 +156,16 @@ pub enum Decision {
 }
 
 /// Compares the entry already there (`existing`, `None` when the name is free) with `desired`.
+#[must_use]
 pub fn decide(
     existing: Option<&Option<LaunchSpec>>,
     desired: &LaunchSpec,
-    force: bool,
+    overwrite: OverwriteMode,
 ) -> Decision {
     match existing {
         None => Decision::Add,
         Some(Some(spec)) if spec == desired => Decision::Unchanged,
-        Some(_) if force => Decision::Replace,
+        Some(_) if overwrite.is_overwrite() => Decision::Replace,
         Some(_) => Decision::Conflict,
     }
 }

@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use super::client::{Client, Kind};
-use super::entry::{Decision, Entry, Existing, decide};
+use super::entry::{Decision, Entry, Existing, OverwriteMode, decide};
 use super::env::Env;
 use super::external::{Cmd, codex_has_mcp_commands};
+use super::fsx::DryRunMode;
 use super::jsonfile::{self, Op};
 use super::report::{ClientReport, EntryReport, InstallError, Preview, Problem, Status};
 use super::tomlfile;
@@ -184,7 +185,12 @@ fn json_client(
             .chain(remove.iter().map(|name| Op::Remove { name }))
             .collect(),
     };
-    match jsonfile::apply(path, &layout, &ops, job.dry_run) {
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match jsonfile::apply(path, &layout, &ops, mode) {
         Ok(applied) => {
             report.entries = applied.reports;
             report.preview = applied.preview;
@@ -238,6 +244,39 @@ struct Step {
     cmds: Vec<Cmd>,
 }
 
+fn register_step(
+    existing: &Existing,
+    entry: &Entry,
+    overwrite: OverwriteMode,
+    add: &impl Fn(&Entry) -> Cmd,
+    remove: &impl Fn(&str) -> Cmd,
+) -> Step {
+    let (status, cmds) = match decide(existing.get(&entry.name), &entry.spec, overwrite) {
+        Decision::Add => (Status::Added, vec![add(entry)]),
+        Decision::Replace => (Status::Replaced, vec![remove(&entry.name), add(entry)]),
+        Decision::Unchanged => (Status::Unchanged, Vec::new()),
+        Decision::Conflict => (Status::Conflict, Vec::new()),
+    };
+    Step {
+        name: entry.name.clone(),
+        status,
+        cmds,
+    }
+}
+
+fn unregister_step(existing: &Existing, name: &str, remove: &impl Fn(&str) -> Cmd) -> Step {
+    let (status, cmds) = if existing.contains_key(name) {
+        (Status::Removed, vec![remove(name)])
+    } else {
+        (Status::Absent, Vec::new())
+    };
+    Step {
+        name: name.to_owned(),
+        status,
+        cmds,
+    }
+}
+
 /// The steps that bring the client from `existing` to what `task` asks for.
 fn plan_steps(
     task: &Task<'_>,
@@ -245,46 +284,33 @@ fn plan_steps(
     add: impl Fn(&Entry) -> Cmd,
     remove: impl Fn(&str) -> Cmd,
 ) -> Vec<Step> {
-    let register = |entry: &Entry, force: bool| {
-        let (status, cmds) = match decide(existing.get(&entry.name), &entry.spec, force) {
-            Decision::Add => (Status::Added, vec![add(entry)]),
-            Decision::Replace => (Status::Replaced, vec![remove(&entry.name), add(entry)]),
-            Decision::Unchanged => (Status::Unchanged, Vec::new()),
-            Decision::Conflict => (Status::Conflict, Vec::new()),
-        };
-        Step {
-            name: entry.name.clone(),
-            status,
-            cmds,
-        }
-    };
-    let unregister = |name: &String| {
-        if existing.contains_key(name) {
-            Step {
-                name: name.clone(),
-                status: Status::Removed,
-                cmds: vec![remove(name)],
-            }
-        } else {
-            Step {
-                name: name.clone(),
-                status: Status::Absent,
-                cmds: Vec::new(),
-            }
-        }
-    };
     match *task {
         Task::Install { entries, force } => {
-            entries.iter().map(|entry| register(entry, force)).collect()
+            let overwrite = if force {
+                OverwriteMode::Overwrite
+            } else {
+                OverwriteMode::Preserve
+            };
+            entries
+                .iter()
+                .map(|entry| register_step(existing, entry, overwrite, &add, &remove))
+                .collect()
         }
-        Task::Uninstall { names } => names.iter().map(unregister).collect(),
+        Task::Uninstall { names } => names
+            .iter()
+            .map(|name| unregister_step(existing, name, &remove))
+            .collect(),
         Task::Repair {
             write,
             remove: removals,
         } => write
             .iter()
-            .map(|entry| register(entry, true))
-            .chain(removals.iter().map(unregister))
+            .map(|entry| register_step(existing, entry, OverwriteMode::Overwrite, &add, &remove))
+            .chain(
+                removals
+                    .iter()
+                    .map(|name| unregister_step(existing, name, &remove)),
+            )
             .collect(),
     }
 }
@@ -431,7 +457,12 @@ fn toml_ops<'a>(task: &'a Task<'a>) -> Vec<tomlfile::Op<'a>> {
 /// `codex mcp` is not available.
 fn write_toml(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
     let ops = toml_ops(task);
-    match tomlfile::apply(path, &ops, job.dry_run) {
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match tomlfile::apply(path, &ops, mode) {
         Ok(applied) => {
             report.entries = applied.reports;
             report.preview = applied.preview;
@@ -443,7 +474,12 @@ fn write_toml(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientRe
 /// Writes `[[mcp_servers]]` array-of-tables entries into `path` (Mistral Vibe).
 fn write_toml_array(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
     let ops = toml_ops(task);
-    match tomlfile::apply_array(path, &ops, job.dry_run) {
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match tomlfile::apply_array(path, &ops, mode) {
         Ok(applied) => {
             report.entries = applied.reports;
             report.preview = applied.preview;
@@ -461,7 +497,12 @@ fn write_yaml(
     schema: yamlfile::YamlSchema,
 ) {
     let ops = toml_ops(task);
-    match yamlfile::apply_with(path, &ops, job.dry_run, schema) {
+    let mode = if job.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+    match yamlfile::apply_with(path, &ops, mode, schema) {
         Ok(applied) => {
             report.entries = applied.reports;
             report.preview = applied.preview;

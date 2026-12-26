@@ -12,10 +12,10 @@ use serde::Serialize;
 use crate::apply::{Job, Scope, Task, perform, registered};
 use crate::assets::{CompanionAsset, CompanionKind, CompanionReport, install_companions};
 use crate::client::Client;
-use crate::entry::Entry;
+use crate::entry::{Entry, OverwriteMode};
 use crate::env::Env;
 use crate::error::InstallError;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 use crate::paths::client_config_path;
 use crate::report::ClientReport;
 use crate::secrets::audit_env_secrets;
@@ -76,8 +76,8 @@ pub fn sync_clients(
     source: Client,
     targets: &[Client],
     scope: Scope,
-    force: bool,
-    dry_run: bool,
+    overwrite: OverwriteMode,
+    mode: DryRunMode,
 ) -> Result<SyncReport, InstallError> {
     let existing = registered(env, source, scope)?;
     let entries: Vec<Entry> = existing
@@ -101,11 +101,11 @@ pub fn sync_clients(
     let job = Job {
         env,
         scope,
-        dry_run,
+        dry_run: mode.is_dry_run(),
     };
     let task = Task::Install {
         entries: &entries,
-        force,
+        force: overwrite.is_overwrite(),
     };
     let target_reports = targets
         .iter()
@@ -239,7 +239,7 @@ pub fn install_agent_skill(
     skill_name: &str,
     skill_markdown: &str,
     mirror_clients: &[Client],
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<(PathBuf, Vec<CompanionReport>), InstallError> {
     let unified_path = agent_skill_path(env, scope, skill_name)?;
     let normalized = if skill_markdown.ends_with('\n') {
@@ -247,7 +247,7 @@ pub fn install_agent_skill(
     } else {
         format!("{skill_markdown}\n")
     };
-    if !dry_run {
+    if !mode.is_dry_run() {
         fsx::replace(&unified_path, normalized.as_bytes()).map_err(|source| InstallError::Io {
             path: Some(unified_path.clone()),
             context: "cannot write unified Agent Skill".to_owned(),
@@ -258,7 +258,7 @@ pub fn install_agent_skill(
         Vec::new()
     } else {
         let asset = CompanionAsset::from_inline(CompanionKind::Skill, skill_name, normalized);
-        install_companions(env, mirror_clients, scope, &[asset], dry_run)?
+        install_companions(env, mirror_clients, scope, &[asset], mode)?
     };
     Ok((unified_path, reports))
 }
@@ -297,13 +297,13 @@ pub fn remove_agent_skill(
     env: &Env,
     scope: Scope,
     skill_name: &str,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Result<bool, InstallError> {
     let skill_file = agent_skill_path(env, scope, skill_name)?;
     if !skill_file.exists() {
         return Ok(false);
     }
-    if !dry_run {
+    if !mode.is_dry_run() {
         fs::remove_file(&skill_file).map_err(|source| InstallError::Io {
             path: Some(skill_file.clone()),
             context: "cannot remove Agent Skill file".to_owned(),
@@ -459,8 +459,8 @@ pub fn safe_install_project(
     env: &Env,
     clients: &[Client],
     entries: &[Entry],
-    force: bool,
-    dry_run: bool,
+    overwrite: OverwriteMode,
+    mode: DryRunMode,
 ) -> Result<Vec<ClientReport>, InstallError> {
     let leaks = guard_project_write(entries);
     if !leaks.is_empty() {
@@ -476,9 +476,12 @@ pub fn safe_install_project(
     let job = Job {
         env,
         scope: Scope::Project,
-        dry_run,
+        dry_run: mode.is_dry_run(),
     };
-    let task = Task::Install { entries, force };
+    let task = Task::Install {
+        entries,
+        force: overwrite.is_overwrite(),
+    };
     Ok(clients.iter().map(|&c| perform(&job, c, &task)).collect())
 }
 
@@ -504,8 +507,8 @@ mod tests {
             Client::Antigravity,
             &[Client::Cursor, Client::Zed, Client::Warp],
             Scope::User,
-            /* force = */ true,
-            /* dry_run = */ false,
+            OverwriteMode::Overwrite,
+            DryRunMode::Apply,
         )
         .expect("sync");
         assert_eq!(synced.source_client, "antigravity");
@@ -536,7 +539,7 @@ mod tests {
             "sbrs-testing",
             "---\nname: sbrs-testing\n---\n# Test\n",
             &[Client::Antigravity, Client::Cursor],
-            /* dry_run = */ false,
+            DryRunMode::Apply,
         )
         .expect("install skill");
         assert!(skill_path.exists());
@@ -559,7 +562,14 @@ mod tests {
             },
         }];
         assert!(
-            safe_install_project(&env, &[Client::Cursor], &leaky, false, false).is_err(),
+            safe_install_project(
+                &env,
+                &[Client::Cursor],
+                &leaky,
+                OverwriteMode::Preserve,
+                DryRunMode::Apply,
+            )
+            .is_err(),
             "plaintext secret must be blocked in project scope"
         );
 
@@ -569,13 +579,8 @@ mod tests {
         assert_eq!(overview.clients[0].user_servers, vec!["demo-mcp"]);
 
         assert!(
-            remove_agent_skill(
-                &env,
-                Scope::Project,
-                "sbrs-testing",
-                /* dry_run = */ false
-            )
-            .expect("remove skill")
+            remove_agent_skill(&env, Scope::Project, "sbrs-testing", DryRunMode::Apply)
+                .expect("remove skill")
         );
     }
 }

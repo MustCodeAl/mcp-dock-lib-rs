@@ -28,6 +28,7 @@ dirs = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = { version = "3", default-features = false }
+thiserror = "2"
 toml_edit = "0.25"
 tracing = "0.1"
 which = "8"

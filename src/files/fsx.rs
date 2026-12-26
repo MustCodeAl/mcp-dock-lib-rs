@@ -4,6 +4,24 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+/// Controls whether an operation persists file and command changes or only previews them.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DryRunMode {
+    /// Persist file edits and run external commands.
+    #[default]
+    Apply,
+    /// Preview planned edits and commands without modifying disk or running external commands.
+    DryRun,
+}
+
+impl DryRunMode {
+    /// Returns `true` when operating in preview-only dry-run mode.
+    #[must_use]
+    pub const fn is_dry_run(self) -> bool {
+        matches!(self, Self::DryRun)
+    }
+}
+
 /// What the backup of a changed file ends with: `mcp.json` becomes `mcp.json.bak-mcp-install`.
 pub const BACKUP_SUFFIX: &str = ".bak-mcp-install";
 
@@ -16,9 +34,11 @@ pub fn backup_path(path: &Path) -> PathBuf {
 
 /// Canonicalizes `path`, falling back to `path` if missing or unresolvable (warning on unexpected errors).
 pub fn canonicalize_or_warn(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
     match fs::canonicalize(path) {
         Ok(target) => target,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
         Err(error) => {
             tracing::warn!(%error, path = %path.display(), "failed to canonicalize path; using unresolved path");
             path.to_path_buf()
@@ -55,10 +75,10 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         _ => PathBuf::from("."),
     };
     fs::create_dir_all(&dir)?;
-    let existing = match fs::metadata(&target) {
-        Ok(meta) => Some(meta),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
+    let existing = if target.exists() {
+        Some(fs::metadata(&target)?)
+    } else {
+        None
     };
     if existing.is_some() {
         fs::copy(&target, backup_path(&target))?;

@@ -17,7 +17,7 @@ use crate::entry::{Entry, LaunchSpec};
 use crate::env::Env;
 use crate::error::InstallError;
 use crate::external::quote;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 use crate::report::{ClientReport, EntryReport, Preview, Problem, Status};
 use crate::snippet::render_snippet;
 
@@ -463,6 +463,157 @@ pub struct InstallOptions {
     pub dry_run: bool,
 }
 
+fn validate_remote_target(target: &ServerTarget) -> Result<Option<String>, InstallError> {
+    let (ServerTarget::StreamableHttp { url, headers }
+    | ServerTarget::Sse { url, headers }
+    | ServerTarget::WebSocket { url, headers }) = target
+    else {
+        return Ok(None);
+    };
+    crate::security::validate_endpoint_url(url)?;
+    for (k, v) in headers {
+        crate::security::validate_header(k, v)?;
+    }
+    Ok(crate::security::is_insecure_remote_url(url).then(|| {
+        format!(
+            "security warning: `{url}` uses cleartext transport for a non-loopback host; prefer https:// or wss://"
+        )
+    }))
+}
+
+fn install_upgrade_stdio(
+    env: &Env,
+    client: Client,
+    name: &str,
+    command: &str,
+    scope: Scope,
+    dry_run_mode: DryRunMode,
+) -> ClientReport {
+    let mut reports = crate::backup::upgrade_registered_entries(
+        env,
+        &[client],
+        scope,
+        &[name.to_owned()],
+        command,
+        dry_run_mode,
+    );
+    reports.pop().unwrap_or_else(|| {
+        let mut empty = ClientReport::new(client);
+        empty.warnings.push(format!(
+            "`{name}` is not currently registered in {}; skipped upgrade",
+            client.title()
+        ));
+        empty
+    })
+}
+
+fn install_stdio_target(
+    env: &Env,
+    client: Client,
+    name: &str,
+    target: &ServerTarget,
+    spec: &LaunchSpec,
+    options: InstallOptions,
+) -> ClientReport {
+    if options.method == InstallMethod::Cli
+        && !matches!(client.kind(), Kind::ClaudeCli | Kind::Codex)
+    {
+        let mut report = ClientReport::new(client);
+        report.problem = Some(Problem::Refused {
+            reason: format!(
+                "{} has no native CLI installer for `--method cli`; use `--method file` or `--method auto`",
+                client.title()
+            ),
+            by_hand: Some(target.render_snippet(client, name)),
+        });
+        return report;
+    }
+    if options.method == InstallMethod::File && matches!(client.kind(), Kind::ClaudeCli) {
+        let mut report = ClientReport::new(client);
+        report.problem = Some(Problem::Refused {
+            reason:
+                "Claude Code owns ~/.claude.json via its CLI; use `--method cli` or `--method auto`"
+                    .to_owned(),
+            by_hand: Some(target.render_snippet(client, name)),
+        });
+        return report;
+    }
+    let entry = Entry {
+        name: name.to_owned(),
+        spec: spec.clone(),
+    };
+    let job = Job {
+        env,
+        scope: options.scope,
+        dry_run: options.dry_run,
+    };
+    let task = Task::Install {
+        entries: &[entry],
+        force: options.force,
+    };
+    perform(&job, client, &task)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RemoteConflictPolicy {
+    Preserve,
+    Replace,
+}
+
+fn install_remote_target(
+    env: &Env,
+    client: Client,
+    name: &str,
+    target: &ServerTarget,
+    options: InstallOptions,
+    insecure_remote_warning: Option<String>,
+) -> Result<ClientReport, InstallError> {
+    let mut report = ClientReport::new(client);
+    let snippet = target.render_snippet(client, name);
+    let path = match options.scope {
+        Scope::User => client.user_path(env),
+        Scope::Project => client.project_path(env),
+    };
+    if client.kind() == Kind::Json
+        && options.method != InstallMethod::Cli
+        && let Some(path) = path
+        && let Some(layout) = client.layout()
+        && let Some(remote_val) = target.to_remote_json()
+    {
+        report.location = path.display().to_string();
+        if options.dry_run {
+            report.preview.push(Preview::Snippet {
+                heading: format!(
+                    "would write {} entry to {}",
+                    target.protocol_label(),
+                    path.display()
+                ),
+                text: snippet,
+            });
+            return Ok(report);
+        }
+        let policy = if options.force {
+            RemoteConflictPolicy::Replace
+        } else {
+            RemoteConflictPolicy::Preserve
+        };
+        write_remote_json(&path, layout.key, name, remote_val, policy, &mut report)?;
+        if let Some(w) = insecure_remote_warning {
+            report.warnings.push(w);
+        }
+        return Ok(report);
+    }
+    report.problem = Some(Problem::Refused {
+        reason: format!(
+            "apply {} entry for {} using the snippet or CLI command below",
+            target.protocol_label(),
+            client.title()
+        ),
+        by_hand: Some(snippet),
+    });
+    Ok(report)
+}
+
 /// Installs `target` under `name` into `client` respecting the chosen [`InstallOptions`].
 ///
 /// # Errors
@@ -474,31 +625,9 @@ pub fn install_target(
     target: &ServerTarget,
     options: InstallOptions,
 ) -> Result<ClientReport, InstallError> {
-    let InstallOptions {
-        scope,
-        method,
-        force,
-        dry_run,
-    } = options;
     crate::security::validate_safe_name(name)?;
-    let mut insecure_remote_warning = None;
-    match target {
-        ServerTarget::StreamableHttp { url, headers }
-        | ServerTarget::Sse { url, headers }
-        | ServerTarget::WebSocket { url, headers } => {
-            crate::security::validate_endpoint_url(url)?;
-            for (k, v) in headers {
-                crate::security::validate_header(k, v)?;
-            }
-            if crate::security::is_insecure_remote_url(url) {
-                insecure_remote_warning = Some(format!(
-                    "security warning: `{url}` uses cleartext transport for a non-loopback host; prefer https:// or wss://"
-                ));
-            }
-        }
-        ServerTarget::Stdio { .. } | ServerTarget::Docker { .. } => {}
-    }
-    if method == InstallMethod::Snippet {
+    let insecure_remote_warning = validate_remote_target(target)?;
+    if options.method == InstallMethod::Snippet {
         let mut report = ClientReport::new(client);
         report.preview.push(Preview::Snippet {
             heading: format!(
@@ -511,30 +640,28 @@ pub fn install_target(
         return Ok(report);
     }
 
-    if method == InstallMethod::Upgrade
+    let dry_run_mode = if options.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
+
+    if options.method == InstallMethod::Upgrade
         && let ServerTarget::Stdio { spec, .. } = target
     {
-        let mut reports = crate::backup::upgrade_registered_entries(
+        return Ok(install_upgrade_stdio(
             env,
-            &[client],
-            scope,
-            &[name.to_owned()],
+            client,
+            name,
             &spec.command,
-            dry_run,
-        );
-        return Ok(reports.pop().unwrap_or_else(|| {
-            let mut empty = ClientReport::new(client);
-            empty.warnings.push(format!(
-                "`{name}` is not currently registered in {}; skipped upgrade",
-                client.title()
-            ));
-            empty
-        }));
+            options.scope,
+            dry_run_mode,
+        ));
     }
 
     match target {
         ServerTarget::Docker { spec, catalog } => {
-            let outcome = install_docker_server(env, catalog, spec, dry_run)?;
+            let outcome = install_docker_server(env, catalog, spec, dry_run_mode)?;
             let mut report = ClientReport::new(client);
             report.location = outcome.yaml_path.display().to_string();
             report.warnings.push(outcome.note);
@@ -543,84 +670,13 @@ pub fn install_target(
                 .push(Preview::Command(outcome.catalog_command));
             Ok(report)
         }
-        ServerTarget::Stdio { spec, .. } => {
-            if method == InstallMethod::Cli
-                && !matches!(client.kind(), Kind::ClaudeCli | Kind::Codex)
-            {
-                let mut report = ClientReport::new(client);
-                report.problem = Some(Problem::Refused {
-                    reason: format!(
-                        "{} has no native CLI installer for `--method cli`; use `--method file` or `--method auto`",
-                        client.title()
-                    ),
-                    by_hand: Some(target.render_snippet(client, name)),
-                });
-                return Ok(report);
-            }
-            if method == InstallMethod::File && matches!(client.kind(), Kind::ClaudeCli) {
-                let mut report = ClientReport::new(client);
-                report.problem = Some(Problem::Refused {
-                    reason: "Claude Code owns ~/.claude.json via its CLI; use `--method cli` or `--method auto`".to_owned(),
-                    by_hand: Some(target.render_snippet(client, name)),
-                });
-                return Ok(report);
-            }
-            let entry = Entry {
-                name: name.to_owned(),
-                spec: spec.clone(),
-            };
-            let job = Job {
-                env,
-                scope,
-                dry_run,
-            };
-            let task = Task::Install {
-                entries: &[entry],
-                force,
-            };
-            Ok(perform(&job, client, &task))
-        }
+        ServerTarget::Stdio { spec, .. } => Ok(install_stdio_target(
+            env, client, name, target, spec, options,
+        )),
         ServerTarget::StreamableHttp { .. }
         | ServerTarget::Sse { .. }
         | ServerTarget::WebSocket { .. } => {
-            let mut report = ClientReport::new(client);
-            let snippet = target.render_snippet(client, name);
-            if client.kind() == Kind::Json
-                && method != InstallMethod::Cli
-                && let Some(path) = match scope {
-                    Scope::User => client.user_path(env),
-                    Scope::Project => client.project_path(env),
-                }
-                && let Some(layout) = client.layout()
-                && let Some(remote_val) = target.to_remote_json()
-            {
-                report.location = path.display().to_string();
-                if dry_run {
-                    report.preview.push(Preview::Snippet {
-                        heading: format!(
-                            "would write {} entry to {}",
-                            target.protocol_label(),
-                            path.display()
-                        ),
-                        text: snippet,
-                    });
-                    return Ok(report);
-                }
-                write_remote_json(&path, layout.key, name, remote_val, force, &mut report)?;
-                if let Some(w) = insecure_remote_warning {
-                    report.warnings.push(w);
-                }
-                return Ok(report);
-            }
-            report.problem = Some(Problem::Refused {
-                reason: format!(
-                    "apply {} entry for {} using the snippet or CLI command below",
-                    target.protocol_label(),
-                    client.title()
-                ),
-                by_hand: Some(snippet),
-            });
-            Ok(report)
+            install_remote_target(env, client, name, target, options, insecure_remote_warning)
         }
     }
 }
@@ -642,7 +698,7 @@ fn write_remote_json(
     key: &str,
     name: &str,
     entry_val: Value,
-    force: bool,
+    conflict_policy: RemoteConflictPolicy,
     report: &mut ClientReport,
 ) -> Result<(), InstallError> {
     let mut doc: Value = if path.exists() {
@@ -689,7 +745,7 @@ fn write_remote_json(
             Status::Added
         }
         Some(existing) if existing == &entry_val => Status::Unchanged,
-        Some(_) if force => {
+        Some(_) if conflict_policy == RemoteConflictPolicy::Replace => {
             servers.insert(name.to_owned(), entry_val);
             Status::Replaced
         }

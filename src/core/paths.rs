@@ -16,7 +16,7 @@ use crate::client::{Client, Kind};
 use crate::entry::Entry;
 use crate::env::Env;
 use crate::error::InstallError;
-use crate::fsx;
+use crate::fsx::{self, DryRunMode};
 use crate::protocol::{InstallMethod, InstallOptions, ServerTarget, install_target};
 use crate::report::{ClientReport, Problem};
 use crate::secrets::audit_env_secrets;
@@ -201,6 +201,11 @@ pub fn install_to_path(
         name: name.to_owned(),
         spec: spec.clone(),
     };
+    let mode = if options.dry_run {
+        DryRunMode::DryRun
+    } else {
+        DryRunMode::Apply
+    };
     let applied = match client.kind() {
         Kind::Json | Kind::ClaudeCli => {
             let layout = client.layout().ok_or_else(|| {
@@ -210,45 +215,35 @@ pub fn install_to_path(
                 entry: &entry,
                 force: options.force,
             }];
-            jsonfile::apply(custom_path, &layout, &ops, options.dry_run)
+            jsonfile::apply(custom_path, &layout, &ops, mode)
         }
         Kind::Codex | Kind::Toml => {
             let ops = [tomlfile::Op::Upsert {
                 entry: &entry,
                 force: options.force,
             }];
-            tomlfile::apply(custom_path, &ops, options.dry_run)
+            tomlfile::apply(custom_path, &ops, mode)
         }
         Kind::TomlArray => {
             let ops = [tomlfile::Op::Upsert {
                 entry: &entry,
                 force: options.force,
             }];
-            tomlfile::apply_array(custom_path, &ops, options.dry_run)
+            tomlfile::apply_array(custom_path, &ops, mode)
         }
         Kind::Yaml => {
             let ops = [tomlfile::Op::Upsert {
                 entry: &entry,
                 force: options.force,
             }];
-            yamlfile::apply_with(
-                custom_path,
-                &ops,
-                options.dry_run,
-                yamlfile::YamlSchema::Hermes,
-            )
+            yamlfile::apply_with(custom_path, &ops, mode, yamlfile::YamlSchema::Hermes)
         }
         Kind::GooseYaml => {
             let ops = [tomlfile::Op::Upsert {
                 entry: &entry,
                 force: options.force,
             }];
-            yamlfile::apply_with(
-                custom_path,
-                &ops,
-                options.dry_run,
-                yamlfile::YamlSchema::Goose,
-            )
+            yamlfile::apply_with(custom_path, &ops, mode, yamlfile::YamlSchema::Goose)
         }
     };
     match applied {

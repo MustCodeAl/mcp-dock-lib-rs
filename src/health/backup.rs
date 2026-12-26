@@ -11,7 +11,7 @@ use crate::client::Client;
 use crate::entry::Entry;
 use crate::env::Env;
 use crate::error::InstallError;
-use crate::fsx::{BACKUP_SUFFIX, backup_path};
+use crate::fsx::{BACKUP_SUFFIX, DryRunMode, backup_path};
 use crate::report::{ClientReport, Status};
 
 /// Backup strategy applied before modifying a client configuration file.
@@ -164,7 +164,7 @@ pub fn upgrade_registered_entries(
     scope: Scope,
     names: &[String],
     new_command: &str,
-    dry_run: bool,
+    mode: DryRunMode,
 ) -> Vec<ClientReport> {
     let mut reports = Vec::new();
     for &client in clients {
@@ -193,7 +193,7 @@ pub fn upgrade_registered_entries(
         let job = Job {
             env,
             scope,
-            dry_run,
+            dry_run: mode.is_dry_run(),
         };
         let task = Task::Install {
             entries: &to_upgrade,
@@ -259,7 +259,7 @@ mod tests {
             Scope::User,
             &["demo".to_owned()],
             "/new/bin/demo",
-            false,
+            DryRunMode::Apply,
         );
         assert_eq!(upgraded.len(), 1);
         assert_eq!(upgraded[0].entries[0].status, Status::Replaced);

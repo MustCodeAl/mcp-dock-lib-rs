@@ -128,5 +128,10 @@ Multi-platform base directories resolved via `mcp_dock_lib_rs::Env`:
 let spec = mcp_dock_lib_rs::docker::DockerServerSpec::new("my-tool", "ghcr.io/org/my-tool:1.0.0")
     .args(["mcp"])
     .env("LOG_LEVEL", "info");
-let report = mcp_dock_lib_rs::docker::install_docker_server(&env, "local", &spec, false)?;
+let report = mcp_dock_lib_rs::docker::install_docker_server(
+    &env,
+    "local",
+    &spec,
+    mcp_dock_lib_rs::DryRunMode::Apply,
+)?;
 ```

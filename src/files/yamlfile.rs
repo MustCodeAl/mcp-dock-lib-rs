@@ -6,10 +6,10 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-use super::entry::{Decision, Entry, Existing, LaunchSpec, decide};
-use super::fsx;
-use super::jsonfile::Applied;
-use super::report::{EntryReport, InstallError, Preview, Problem, Status};
+use super::entry::{Entry, Existing, LaunchSpec};
+use super::fsx::{self, DryRunMode};
+use super::jsonfile::{Applied, plan_ops};
+use super::report::{InstallError, Preview, Problem};
 use super::tomlfile::{KEY, Op};
 
 /// YAML config layout supported by [`read_existing_with`], [`apply_with`], and [`snippet_with`].
@@ -558,6 +558,33 @@ pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
     read_existing_with(path, YamlSchema::Hermes)
 }
 
+fn preview_yaml_changes(
+    path: &Path,
+    write: &[&Entry],
+    remove: &[&str],
+    schema: YamlSchema,
+) -> Vec<Preview> {
+    let section_key = schema.section_key();
+    let mut preview = Vec::new();
+    if !write.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would write to {}", path.display()),
+            text: snippet_with(write, schema),
+        });
+    }
+    if !remove.is_empty() {
+        preview.push(Preview::Snippet {
+            heading: format!("would remove from {}", path.display()),
+            text: remove
+                .iter()
+                .map(|name| format!("{section_key}.{name}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        });
+    }
+    preview
+}
+
 /// Applies `ops` to the YAML file at `path` in one read and one write using `schema`.
 ///
 /// # Errors
@@ -567,10 +594,9 @@ pub fn read_existing(path: &Path) -> Result<Existing, InstallError> {
 pub fn apply_with(
     path: &Path,
     ops: &[Op<'_>],
-    dry_run: bool,
+    mode: DryRunMode,
     schema: YamlSchema,
 ) -> Result<Applied, Problem> {
-    let section_key = schema.section_key();
     let text = load_text(path)?.unwrap_or_default();
     let parsed = parse_doc(&text, schema).map_err(|why| {
         Problem::refused(format!(
@@ -583,65 +609,18 @@ pub fn apply_with(
         .iter()
         .map(|s| (s.name.clone(), s.spec.clone()))
         .collect();
-    let mut reports = Vec::new();
-    let mut write: Vec<&Entry> = Vec::new();
-    let mut remove: Vec<&str> = Vec::new();
-    for op in ops {
-        match *op {
-            Op::Upsert { entry, force } => {
-                let status = match decide(existing.get(&entry.name), &entry.spec, force) {
-                    Decision::Add => Status::Added,
-                    Decision::Replace => Status::Replaced,
-                    Decision::Unchanged => Status::Unchanged,
-                    Decision::Conflict => Status::Conflict,
-                };
-                if matches!(status, Status::Added | Status::Replaced) {
-                    write.push(entry);
-                }
-                reports.push(EntryReport {
-                    name: entry.name.clone(),
-                    status,
-                });
-            }
-            Op::Remove { name } => {
-                let status = if existing.contains_key(name) {
-                    remove.push(name);
-                    Status::Removed
-                } else {
-                    Status::Absent
-                };
-                reports.push(EntryReport {
-                    name: name.to_owned(),
-                    status,
-                });
-            }
-        }
-    }
+    let (reports, write, remove) = plan_ops(&existing, ops);
     if write.is_empty() && remove.is_empty() {
         return Ok(Applied {
             reports,
             preview: Vec::new(),
         });
     }
-    if dry_run {
-        let mut preview = Vec::new();
-        if !write.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would write to {}", path.display()),
-                text: snippet_with(&write, schema),
-            });
-        }
-        if !remove.is_empty() {
-            preview.push(Preview::Snippet {
-                heading: format!("would remove from {}", path.display()),
-                text: remove
-                    .iter()
-                    .map(|name| format!("{section_key}.{name}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            });
-        }
-        return Ok(Applied { reports, preview });
+    if mode.is_dry_run() {
+        return Ok(Applied {
+            reports,
+            preview: preview_yaml_changes(path, &write, &remove, schema),
+        });
     }
     let updated = rewrite_yaml(&parsed, &write, &remove, schema);
     fsx::replace(path, updated.as_bytes())
@@ -658,8 +637,8 @@ pub fn apply_with(
 ///
 /// [`Problem::Refused`] when the file is not valid YAML for Hermes; [`Problem::Failed`] when it
 /// cannot be read or written.
-pub fn apply(path: &Path, ops: &[Op<'_>], dry_run: bool) -> Result<Applied, Problem> {
-    apply_with(path, ops, dry_run, YamlSchema::Hermes)
+pub fn apply(path: &Path, ops: &[Op<'_>], mode: DryRunMode) -> Result<Applied, Problem> {
+    apply_with(path, ops, mode, YamlSchema::Hermes)
 }
 
 fn rewrite_yaml(
@@ -739,6 +718,7 @@ fn rewrite_yaml(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::Status;
     use std::collections::BTreeMap;
 
     fn sample_entry(name: &str) -> Entry {
@@ -771,7 +751,7 @@ mod tests {
                 entry: &e,
                 force: false,
             }],
-            false,
+            DryRunMode::Apply,
         )
         .expect("apply");
         assert_eq!(applied.reports[0].status, Status::Added);
@@ -784,7 +764,8 @@ mod tests {
         let existing = read_existing(&path).expect("read_existing");
         assert_eq!(existing.get("example"), Some(&Some(e.spec)));
 
-        let removed = apply(&path, &[Op::Remove { name: "example" }], false).expect("remove");
+        let removed =
+            apply(&path, &[Op::Remove { name: "example" }], DryRunMode::Apply).expect("remove");
         assert_eq!(removed.reports[0].status, Status::Removed);
         assert!(read_existing(&path).expect("after").is_empty());
     }
@@ -801,7 +782,7 @@ mod tests {
                 entry: &e,
                 force: false,
             }],
-            false,
+            DryRunMode::Apply,
             YamlSchema::Goose,
         )
         .expect("apply goose");
