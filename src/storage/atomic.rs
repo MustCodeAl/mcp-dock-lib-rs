@@ -1,4 +1,4 @@
-//! File helpers: a backup before a change, and a write that cannot leave half a file behind.
+//! Atomic file replacement, rolling backups, and lightweight JSON text inspection helpers.
 
 use std::fs;
 use std::io::{self, Write};
@@ -22,10 +22,11 @@ impl DryRunMode {
     }
 }
 
-/// What the backup of a changed file ends with: `mcp.json` becomes `mcp.json.bak-mcp-install`.
+/// Suffix appended to rolling backups (`mcp.json` -> `mcp.json.bak-mcp-install`).
 pub const BACKUP_SUFFIX: &str = ".bak-mcp-install";
 
-/// Where the backup of `path` goes.
+/// Returns the rolling backup path sitting beside `path`.
+#[must_use]
 pub fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(BACKUP_SUFFIX);
@@ -33,6 +34,7 @@ pub fn backup_path(path: &Path) -> PathBuf {
 }
 
 /// Canonicalizes `path`, falling back to `path` if missing or unresolvable (warning on unexpected errors).
+#[must_use]
 pub fn canonicalize_or_warn(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
@@ -46,8 +48,8 @@ pub fn canonicalize_or_warn(path: &Path) -> PathBuf {
     }
 }
 
-/// The file a write to `path` changes: the target of a symbolic link, so that a dotfile
-/// manager's link stays a link, and `path` itself otherwise.
+/// Resolves the write target for `path`: follows a symbolic link so dotfile-manager symlinks
+/// remain intact, and returns `path` directly otherwise.
 fn target_of(path: &Path) -> PathBuf {
     let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
     if is_link {
@@ -57,17 +59,16 @@ fn target_of(path: &Path) -> PathBuf {
     }
 }
 
-/// Replaces the file at `path` with `bytes`.
+/// Atomically replaces the file at `path` with `bytes`.
 ///
-/// A file that exists is copied to [`backup_path`] first (the backup is overwritten by the
-/// next change). The new content goes to a temporary file in the same folder, is flushed to
-/// disk, takes over the permissions of the file it replaces, and is renamed over it, so a
-/// reader sees the old file or the new one and never a part of either. Missing folders are
-/// created.
+/// An existing file is copied to [`backup_path`] before replacement. The new content is written to
+/// a temporary file in the same directory, flushed with `sync_all`, given either the existing
+/// permissions or Unix `0o600` for newly created files, and persisted into place. Missing parent
+/// directories are created automatically.
 ///
 /// # Errors
-///
-/// The I/O error that stopped the change; the original file is then as it was.
+/// Returns the underlying [`io::Error`] if creating directories, backing up, writing, syncing,
+/// setting permissions, or renaming fails; the original file remains untouched.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = target_of(path);
     let dir = match target.parent() {
@@ -107,12 +108,10 @@ fn restrict_new_file_mode(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Flushes the folder entry of a renamed file, where the system lets a folder be flushed.
 #[cfg(unix)]
 fn sync_dir(dir: &Path) {
     match fs::File::open(dir) {
         Ok(handle) => {
-            // A folder that cannot be flushed leaves the rename as durable as the system makes it.
             if let Err(error) = handle.sync_all() {
                 tracing::debug!(%error, "directory sync_all after rename skipped");
             }
@@ -126,7 +125,8 @@ fn sync_dir(dir: &Path) {
 #[cfg(not(unix))]
 fn sync_dir(_dir: &Path) {}
 
-/// Whether `text` has a `//` or `/* */` comment outside its strings, which makes it JSONC.
+/// Returns `true` when `text` contains a `//` or `/* */` comment outside JSON string literals.
+#[must_use]
 pub fn has_comments(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut in_string = false;
@@ -149,8 +149,8 @@ pub fn has_comments(text: &str) -> bool {
     false
 }
 
-/// The indent of the first indented line of `text`: a tab or a run of spaces. Two spaces when
-/// no line is indented.
+/// Detects the indentation unit of the first indented line in `text`, defaulting to two spaces.
+#[must_use]
 pub fn detect_indent(text: &str) -> String {
     for line in text.lines() {
         let trimmed = line.trim_start_matches([' ', '\t']);

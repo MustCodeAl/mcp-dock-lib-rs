@@ -1,5 +1,5 @@
 //! Wire-schema DTOs, report conversion helpers, and (`rmcp-client`) live stdio MCP probing and
-//! full inspection for [`crate::rmcp_integration`].
+//! full inspection for [`super::rmcp`].
 
 #[cfg(feature = "rmcp-client")]
 use std::time::Duration;
@@ -13,14 +13,14 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "rmcp-client")]
 use tokio::process::Command;
 
-use crate::client::{Client, Kind};
-use crate::entry::Entry;
+use crate::core::client::{Client, Kind};
+use crate::core::entry::Entry;
 #[cfg(feature = "rmcp-client")]
-use crate::entry::LaunchSpec;
+use crate::core::entry::LaunchSpec;
 #[cfg(feature = "rmcp-client")]
-use crate::error::InstallError;
-use crate::report::{ClientReport, Preview, Problem, Status};
-use crate::snippet::render_snippet;
+use crate::core::error::InstallError;
+use crate::core::report::{ClientReport, Preview, Problem, Status};
+use crate::core::snippet::render_snippet;
 
 /// Parameters filtering target MCP clients and scope.
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema)]

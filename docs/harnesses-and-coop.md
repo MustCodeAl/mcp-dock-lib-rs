@@ -1,6 +1,6 @@
 # Harnesses, Plugins & Cross-Agent Hub
 
-## MCP harness generator (`mcp_dock_lib_rs::harness`)
+## MCP harness generator (`mcp_dock_lib_rs::ecosystem::harness`)
 
 Generate a self-contained, multi-client MCP harness bundle (always including Google Antigravity in default presets):
 
@@ -71,7 +71,7 @@ mcp_dock_lib_rs::generate_plugin_bundle(
 )?;
 ```
 
-## Cross-agent collaboration hub (`mcp_dock_lib_rs::coop`)
+## Cross-agent collaboration hub (`mcp_dock_lib_rs::ecosystem::coop`)
 
 Generate a zero-dependency Python 3 stdio MCP server (`mcp_dock_hub.py`) and install it into CLIs, IDEs (including Google Antigravity, Cursor, VS Code, JetBrains), terminals, and desktop apps so sub-agents and cross-agent sessions coordinate safely over one local directory (`MCP_DOCK_HUB_DIR`, owner-only `0o700`/`0o600`, zero network exposure):
 

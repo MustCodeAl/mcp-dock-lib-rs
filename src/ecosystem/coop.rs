@@ -11,15 +11,16 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, Task, perform};
-use crate::assets::{CompanionAsset, CompanionKind, install_companions};
-use crate::client::Client;
-use crate::entry::{Entry, LaunchSpec};
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx::{self, DryRunMode};
-use crate::report::ClientReport;
-use crate::security::validate_safe_name;
+use crate::core::apply::{Job, Scope, Task, perform};
+use crate::core::client::Client;
+use crate::core::entry::{Entry, LaunchSpec};
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::report::ClientReport;
+use crate::health::security::validate_safe_name;
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::assets::{CompanionAsset, CompanionKind, install_companions};
 
 /// Specification for generating and installing a local cross-agent collaboration hub.
 #[derive(Clone, Debug)]
@@ -436,7 +437,7 @@ mod tests {
     #[test]
     fn generates_hub_script_and_installs_across_clients() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let env = Env::rooted(dir.path(), crate::env::Os::Mac);
+        let env = Env::rooted(dir.path(), crate::core::env::Os::Mac);
         let state_dir = dir.path().join(".mcp-hub");
         let spec = CoopHubSpec::new("agent-hub", &state_dir);
         let installed = install_coop_hub(

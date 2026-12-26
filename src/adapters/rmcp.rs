@@ -11,24 +11,37 @@ use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ErrorData, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{tool, tool_handler, tool_router};
 
-pub use crate::rmcp_support::{
+pub use super::rmcp_support::{
     ApplyOutput, ApplyParams, ClientInfoDto, ClientReportDto, ClientsFilterParams, ClientsOutput,
     EntryReportDto, SnippetOutput, SnippetParams, StatusOutput,
 };
 #[cfg(feature = "rmcp-client")]
-pub use crate::rmcp_support::{
+pub use super::rmcp_support::{
     InspectionOutcome, ProbeOutcome, inspect_entry, inspect_spec, probe_entry, probe_spec,
 };
 
-use crate::apply::{Job, Scope, Task, perform};
-use crate::client::{Client, ParseClientIdsError, parse_client_ids};
-use crate::dock::{Dock, sanitize_name};
-use crate::entry::{Entry, LaunchSpec};
-use crate::env::{Env, registration_binary};
-use crate::error::InstallError;
-use crate::report::ClientReport;
-use crate::rmcp_support::{build_snippet_output, kind_label, report_to_dto};
-use crate::status::{ClientStatus, inspect_all};
+use super::rmcp_support::{build_snippet_output, kind_label, report_to_dto};
+use crate::core::apply::{Job, Scope, Task, perform};
+use crate::core::client::{Client, ClientCategory, ParseClientIdsError, parse_client_ids};
+use crate::core::dockable::{Dockable, ServerDescriptor, sanitize_server_name};
+use crate::core::entry::{Entry, LaunchSpec};
+use crate::core::env::{Env, registration_binary};
+use crate::core::error::InstallError;
+use crate::core::report::ClientReport;
+use crate::core::status::{ClientStatus, inspect_all};
+use crate::dock::Dock;
+
+impl Dockable for Implementation {
+    fn server_descriptor(&self) -> ServerDescriptor {
+        ServerDescriptor::named(self.name.as_str())
+    }
+}
+
+impl Dockable for ServerConfig {
+    fn server_descriptor(&self) -> ServerDescriptor {
+        self.server_info.server_descriptor()
+    }
+}
 
 /// Starts a [`Dock`] builder directly from any `rmcp` [`ServerHandler`], deriving the entry
 /// name from `handler.get_info().server_info.name`.
@@ -111,7 +124,7 @@ pub fn entry_from_current_exe(
 }
 
 fn sanitize_entry_name(raw: &str) -> String {
-    sanitize_name(raw)
+    sanitize_server_name(raw)
 }
 
 /// Policy controlling whether mutating MCP install/uninstall tools may modify disk.
@@ -370,7 +383,7 @@ impl McpInstallerServer {
         let env = self.resolve_env()?;
         let mut selected = Self::select_clients(params.clients.as_deref())?;
         if let Some(cat_raw) = params.category.as_deref() {
-            let cat = crate::client::ClientCategory::from_id(cat_raw).ok_or_else(|| {
+            let cat = ClientCategory::from_id(cat_raw).ok_or_else(|| {
                 ErrorData::invalid_params(
                     format!("unknown category `{cat_raw}`; expected ide, neovim, editor, extension, cli, terminal, or app"),
                     None,
@@ -592,7 +605,7 @@ impl ServerHandler for McpInstallerServer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::Os;
+    use crate::core::env::Os;
 
     #[tokio::test]
     async fn readonly_server_lists_clients_and_blocks_mutations() {

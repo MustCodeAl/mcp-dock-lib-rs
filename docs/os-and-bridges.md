@@ -1,6 +1,6 @@
 # OS Integrations & External Bridges
 
-## Native OS integrations (`mcp_dock_lib_rs::os_integrations`)
+## Native OS integrations (`mcp_dock_lib_rs::ecosystem::os_integrations`)
 
 Inspect available OS MCP tooling without spawning subprocesses:
 
@@ -22,9 +22,9 @@ let caps = mcp_dock_lib_rs::detect_os_capabilities(&env);
 
 - `generate_systemd_user_unit(name, description, &target)`: hardened `systemd --user` unit with `UMask=0077`, `NoNewPrivileges=true`, `PrivateTmp=true`, and `ProtectSystem=strict`.
 
-## External tool & decompiler / RE bridges (`mcp_dock_lib_rs::integrations`)
+## External tool & decompiler / RE bridges (`mcp_dock_lib_rs::ecosystem::integrations`)
 
-Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/YAML sequences/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock_lib_rs::integrations::ALL` catalogs 19 verified bridges without inventing config paths:
+Some tools expose sessions *to* MCP clients (or persist MCP state inside internal databases/YAML sequences/Lisp config) instead of reading a standalone `mcp.json`. `mcp_dock_lib_rs::ecosystem::integrations::ALL` catalogs 19 verified bridges without inventing config paths:
 
 | ID | Tool | Kind | Upstream bridge |
 | --- | --- | --- | --- |

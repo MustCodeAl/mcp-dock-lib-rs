@@ -118,17 +118,17 @@ Multi-platform base directories resolved via `mcp_dock_lib_rs::Env`:
 
 ## Online web clients, workflow builders & cloud SDKs (18)
 
-`mcp_dock_lib_rs::web_clients::generate_web_client_setup(client, name, endpoint_url, &auth)` produces ready-to-paste snippets, ordered UI steps, auth instructions, and loopback warnings for cloud-hosted platforms:
+`mcp_dock_lib_rs::ecosystem::web_clients::generate_web_client_setup(client, name, endpoint_url, &auth)` (also re-exported at crate root) produces ready-to-paste snippets, ordered UI steps, auth instructions, and loopback warnings for cloud-hosted platforms:
 
 `ClaudeWeb`, `ChatGptWeb`, `OpenWebUi`, `LibreChat`, `TypingMind`, `LobeChat`, `AnythingLlmWeb`, `Perplexity`, `MistralLeChat`, `GrokWeb`, `Dust`, `N8n`, `Dify`, `Flowise`, `Langflow`, `Zapier`, `VercelAiSdk`, `CloudflareAgents`.
 
 ## Docker MCP Toolkit
 
 ```rust
-let spec = mcp_dock_lib_rs::docker::DockerServerSpec::new("my-tool", "ghcr.io/org/my-tool:1.0.0")
+let spec = mcp_dock_lib_rs::DockerServerSpec::new("my-tool", "ghcr.io/org/my-tool:1.0.0")
     .args(["mcp"])
     .env("LOG_LEVEL", "info");
-let report = mcp_dock_lib_rs::docker::install_docker_server(
+let report = mcp_dock_lib_rs::install_docker_server(
     &env,
     "local",
     &spec,

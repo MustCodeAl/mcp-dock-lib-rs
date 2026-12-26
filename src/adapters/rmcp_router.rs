@@ -16,8 +16,9 @@
 
 use rmcp_router::McpRouter;
 
-use crate::env::Env;
-use crate::rmcp_integration::{McpInstallerConfig, McpInstallerServer};
+use crate::core::env::Env;
+
+use super::rmcp::{McpInstallerConfig, McpInstallerServer};
 
 /// Builds a stateful, zero-boilerplate [`McpRouter<()>`] exposing all `mcp_install_*` tools
 /// nested under `prefix` (e.g. `"dock"`), ready to `.merge(...)` into any parent `rmcp-router`.
@@ -49,8 +50,8 @@ pub fn installer_router_with_env(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry::{Entry, LaunchSpec};
-    use crate::env::Os;
+    use crate::core::entry::{Entry, LaunchSpec};
+    use crate::core::env::Os;
     use std::collections::BTreeMap;
 
     #[test]

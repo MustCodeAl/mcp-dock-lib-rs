@@ -28,14 +28,16 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
 
-use crate::apply::Scope;
-use crate::client::Client;
-use crate::doctor::{DoctorReport, RepairMode, diagnose, doctor_fix};
-use crate::entry::Entry;
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::protocol::{InstallMethod, InstallOptions, Protocol, ServerTarget, install_target};
-use crate::report::ClientReport;
+use crate::core::apply::Scope;
+use crate::core::client::Client;
+use crate::core::entry::Entry;
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::protocol::{
+    InstallMethod, InstallOptions, Protocol, ServerTarget, install_target,
+};
+use crate::core::report::ClientReport;
+use crate::health::doctor::{DoctorReport, RepairMode, diagnose, doctor_fix};
 
 /// Action executed when running doctor checks from the interactive TUI.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -438,7 +440,7 @@ const fn protocol_label(protocol: Protocol) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::Os;
+    use crate::core::env::Os;
 
     #[test]
     fn tui_state_toggles_cycles_and_applies_hermetically() {

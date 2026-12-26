@@ -1,0 +1,39 @@
+[tools]
+"cargo-deny" = "0.20"
+"cargo-nextest" = "0.9"
+"mr-boxington" = "latest"
+
+[tasks.fmt]
+description = "Format all Rust files"
+run = "cargo fmt --all"
+
+[tasks."fmt:check"]
+description = "Verify formatting without modifying files"
+run = "cargo fmt --all -- --check"
+
+[tasks.clippy]
+description = "Run Clippy across default and all-features targets"
+run = [
+  "cargo clippy --all-targets --no-default-features -- -D warnings",
+  "cargo clippy --all-targets --all-features -- -D warnings",
+]
+
+[tasks.test]
+description = "Run unit tests (no-default and all-features) plus doctests"
+run = [
+  "cargo test --no-default-features",
+  "cargo test --all-features",
+  "cargo test --doc --all-features",
+]
+
+[tasks.doc]
+description = "Build rustdoc with warnings denied across all features"
+run = 'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features'
+
+[tasks.deny]
+description = "Check advisories, licenses, bans, and sources with cargo-deny"
+run = "cargo deny check"
+
+[tasks.ci]
+description = "Run the full CI verification gate"
+depends = ["fmt:check", "clippy", "test", "doc", "deny"]

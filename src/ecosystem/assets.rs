@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::apply::Scope;
-use crate::client::Client;
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx::{self, DryRunMode};
+use crate::core::apply::Scope;
+use crate::core::client::Client;
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::storage::atomic::{self as fsx, DryRunMode};
 
 /// Kind of companion guidance file installed alongside an MCP server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -365,7 +365,7 @@ fn sanitize_slug(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::Os;
+    use crate::core::env::Os;
 
     #[test]
     fn installs_updates_and_removes_instructions_rules_and_agents_safely() {

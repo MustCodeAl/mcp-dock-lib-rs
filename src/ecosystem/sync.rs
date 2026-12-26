@@ -9,17 +9,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, Task, perform, registered};
-use crate::assets::{CompanionAsset, CompanionKind, CompanionReport, install_companions};
-use crate::client::Client;
-use crate::entry::{Entry, OverwriteMode};
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx::{self, DryRunMode};
-use crate::paths::client_config_path;
-use crate::report::ClientReport;
-use crate::secrets::audit_env_secrets;
-use crate::security::validate_safe_name;
+use crate::core::apply::{Job, Scope, Task, perform, registered};
+use crate::core::client::Client;
+use crate::core::entry::{Entry, OverwriteMode};
+use crate::core::env::Env;
+use crate::core::error::InstallError;
+use crate::core::paths::client_config_path;
+use crate::core::report::ClientReport;
+use crate::health::secrets::audit_env_secrets;
+use crate::health::security::validate_safe_name;
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::assets::{CompanionAsset, CompanionKind, CompanionReport, install_companions};
 
 /// Outcome of synchronizing registered MCP servers from one source client to target clients.
 #[derive(Clone, Debug)]
@@ -137,7 +138,7 @@ pub struct ClientWorkspaceState {
     pub project_servers: Vec<String>,
     /// Effective merged server names (`project` overrides `user`).
     pub effective_servers: Vec<String>,
-    /// Server names defined in both scopes with differing [`crate::entry::LaunchSpec`]s (shadowing conflict).
+    /// Server names defined in both scopes with differing [`crate::core::entry::LaunchSpec`]s (shadowing conflict).
     pub shadowed_conflicts: Vec<String>,
     /// Non-fatal read error encountered while inspecting either scope, if any.
     pub read_errors: Vec<String>,
@@ -488,8 +489,8 @@ pub fn safe_install_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entry::LaunchSpec;
-    use crate::env::Os;
+    use crate::core::entry::LaunchSpec;
+    use crate::core::env::Os;
 
     #[test]
     fn syncs_servers_builds_workspace_overview_manages_skills_and_history() {

@@ -3,18 +3,17 @@
 //! Every location and format here is checked against the client's documentation (named in
 //! [`Client::docs`]). Tools that do not read a standalone editable config file (such as iTerm2,
 //! Zellij, Tabby, Windows Terminal, Continue.dev YAML sequences, Xcode, Emacs, Cherry Studio,
-//! Msty, and decompiler bridges) live in [`crate::integrations`] instead of fabricating paths.
+//! Msty, and decompiler bridges) live in [`crate::ecosystem::integrations`] instead of fabricating paths.
 
-use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
 
-use serde_json::{Map, Value};
+pub use crate::storage::codec::{JsonLayout as Layout, LayoutKind};
 
-use crate::client_meta::{self, ClientMeta, MetaCategory, MetaKind, MetaLayoutKind};
-use crate::client_paths::{self, PathOs, PathRoots};
-
-use super::entry::LaunchSpec;
+use super::client_data::meta::{
+    self as client_meta, ClientMeta, MetaCategory, MetaKind, MetaLayoutKind,
+};
+use super::client_data::paths::{self as client_paths, PathOs, PathRoots};
 use super::env::{Env, Os};
 
 /// Broad category classifying an MCP client (IDE, Neovim plugin, editor, extension, CLI, or desktop app).
@@ -405,172 +404,6 @@ fn env_path_roots(env: &Env) -> PathRoots<'_> {
     }
 }
 
-/// Where a client keeps its servers in the file and how one entry looks.
-#[derive(Clone, Copy, Debug)]
-pub struct Layout {
-    /// The key (or dot-separated nested key path) that holds the servers by name.
-    pub key: &'static str,
-    /// The shape of an entry.
-    pub kind: LayoutKind,
-}
-
-/// The shapes of an entry.
-#[derive(Clone, Copy, Debug)]
-pub enum LayoutKind {
-    /// `{ "command": ..., "args": [...], "env": {...} }`, with `"type": "stdio"` when `typed`.
-    Plain {
-        /// Whether the entry carries `"type": "stdio"`.
-        typed: bool,
-    },
-    /// opencode / kilo: `{ "type": "local", "command": [program, args...], "environment": {...} }`.
-    Opencode,
-    /// GitHub Copilot CLI: `{ "type": "local", "tools": ["*"], "command": ..., "args": [...], "env": {...} }`.
-    Copilot,
-}
-
-impl Layout {
-    /// The entry that starts `spec`.
-    pub fn entry(&self, spec: &LaunchSpec) -> Value {
-        let mut object = Map::new();
-        match self.kind {
-            LayoutKind::Plain { typed } => {
-                if typed {
-                    object.insert("type".to_owned(), "stdio".into());
-                }
-                object.insert("command".to_owned(), spec.command.as_str().into());
-                object.insert("args".to_owned(), strings_value(&spec.args));
-                if !spec.env.is_empty() {
-                    object.insert("env".to_owned(), map_value(&spec.env));
-                }
-            }
-            LayoutKind::Opencode => {
-                object.insert("type".to_owned(), "local".into());
-                let command = std::iter::once(Value::String(spec.command.clone()))
-                    .chain(spec.args.iter().map(|arg| Value::String(arg.clone())))
-                    .collect();
-                object.insert("command".to_owned(), Value::Array(command));
-                if !spec.env.is_empty() {
-                    object.insert("environment".to_owned(), map_value(&spec.env));
-                }
-                object.insert("enabled".to_owned(), true.into());
-            }
-            LayoutKind::Copilot => {
-                object.insert("type".to_owned(), "local".into());
-                object.insert("tools".to_owned(), Value::Array(vec![Value::from("*")]));
-                object.insert("command".to_owned(), spec.command.as_str().into());
-                object.insert("args".to_owned(), strings_value(&spec.args));
-                if !spec.env.is_empty() {
-                    object.insert("env".to_owned(), map_value(&spec.env));
-                }
-            }
-        }
-        Value::Object(object)
-    }
-
-    /// The process `entry` starts, or `None` when it is not a local stdio server in this
-    /// layout, or is switched off.
-    pub fn parse(&self, entry: &Value) -> Option<LaunchSpec> {
-        let object = entry.as_object()?;
-        match self.kind {
-            LayoutKind::Plain { .. } => {
-                if object
-                    .get("type")
-                    .is_some_and(|kind| kind.as_str() != Some("stdio"))
-                {
-                    return None;
-                }
-                Some(LaunchSpec {
-                    command: object.get("command")?.as_str()?.to_owned(),
-                    args: optional(object.get("args"), strings)?,
-                    env: optional(object.get("env"), string_map)?,
-                })
-            }
-            LayoutKind::Opencode => {
-                if object
-                    .get("type")
-                    .is_some_and(|kind| kind.as_str() != Some("local"))
-                {
-                    return None;
-                }
-                if object
-                    .get("enabled")
-                    .is_some_and(|on| on.as_bool() == Some(false))
-                {
-                    return None;
-                }
-                let mut command = strings(object.get("command")?)?;
-                if command.is_empty() {
-                    return None;
-                }
-                let program = command.remove(0);
-                Some(LaunchSpec {
-                    command: program,
-                    args: command,
-                    env: optional(object.get("environment"), string_map)?,
-                })
-            }
-            LayoutKind::Copilot => {
-                if object
-                    .get("type")
-                    .is_some_and(|kind| kind.as_str() != Some("local"))
-                {
-                    return None;
-                }
-                Some(LaunchSpec {
-                    command: object.get("command")?.as_str()?.to_owned(),
-                    args: optional(object.get("args"), strings)?,
-                    env: optional(object.get("env"), string_map)?,
-                })
-            }
-        }
-    }
-}
-
-fn strings_value(items: &[String]) -> Value {
-    Value::Array(items.iter().cloned().map(Value::String).collect())
-}
-
-fn map_value(map: &BTreeMap<String, String>) -> Value {
-    Value::Object(
-        map.iter()
-            .map(|(key, value)| (key.clone(), Value::String(value.clone())))
-            .collect(),
-    )
-}
-
-fn strings(value: &Value) -> Option<Vec<String>> {
-    value
-        .as_array()?
-        .iter()
-        .map(|item| item.as_str().map(str::to_owned))
-        .collect()
-}
-
-fn string_map(value: &Value) -> Option<BTreeMap<String, String>> {
-    value
-        .as_object()?
-        .iter()
-        .map(|(key, item)| item.as_str().map(|text| (key.clone(), text.to_owned())))
-        .collect()
-}
-
-fn optional<T: Default>(value: Option<&Value>, read: fn(&Value) -> Option<T>) -> Option<T> {
-    match value {
-        None => Some(T::default()),
-        Some(value) => read(value),
-    }
-}
-
-/// Splits nested JSON key paths (e.g. `mcp.servers`) while keeping literal dotted keys
-/// (such as Amp's `amp.mcpServers`) intact.
-pub(crate) fn key_segments(key: &str) -> Vec<&str> {
-    if key == "amp.mcpServers" {
-        vec![key]
-    } else {
-        key.split('.').collect()
-    }
-}
-
 fn format_unknown_ids(unknown: &[String]) -> String {
     unknown
         .iter()
@@ -645,8 +478,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::entry::LaunchSpec;
-    use crate::env::Os;
+    use crate::core::entry::LaunchSpec;
+    use crate::core::env::Os;
+    use crate::storage::jsonedit::key_segments;
 
     #[test]
     fn every_client_is_found_by_its_id() {
@@ -950,12 +784,15 @@ mod tests {
             args: vec!["--server".to_owned(), "cdp".to_owned()],
             env: BTreeMap::from([("SB_MCP_OUTPUT_DIR".to_owned(), "/tmp/sbrs-mcp".to_owned())]),
         };
-        let encoded = layout.entry(&spec);
+        let encoded = layout.encode_spec(&spec.to_storage());
         assert!(encoded.get("type").is_none());
         assert_eq!(encoded["command"], "/opt/sbrs/sbrs-mcp");
         assert_eq!(encoded["args"], serde_json::json!(["--server", "cdp"]));
         assert_eq!(encoded["env"]["SB_MCP_OUTPUT_DIR"], "/tmp/sbrs-mcp");
-        assert_eq!(layout.parse(&encoded), Some(spec));
+        assert_eq!(
+            layout.decode_spec(&encoded).map(LaunchSpec::from_storage),
+            Some(spec)
+        );
     }
 
     #[test]

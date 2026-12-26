@@ -4,15 +4,16 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope, registered};
-use crate::client::Client;
-use crate::entry::Entry;
+use crate::core::client::Client;
+use crate::core::spec::entry::Entry;
+
+use super::apply::{Job, Scope, registered};
 
 /// Registration state for a single expected MCP entry inside a client config.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EntryState {
-    /// Entry exists and matches the desired [`crate::entry::LaunchSpec`] exactly.
+    /// Entry exists and matches the desired [`crate::core::entry::LaunchSpec`] exactly.
     Registered,
     /// Entry exists under the same name, but its command, args, or env differ (or it is non-stdio).
     Drifted,

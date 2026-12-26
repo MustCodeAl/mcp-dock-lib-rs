@@ -7,6 +7,6 @@
   "rules": [
     "All filesystem lookups derive from Env so tests remain hermetic using Env::rooted(temp_dir, os).",
     "For Google Antigravity remote servers, mcp-dock-lib-rs emits the serverUrl field (not url) via antigravity_remote_setup or ServerTarget::to_remote_json_for(Client::Antigravity).",
-    "Never invent config file paths for tools without a standalone editable MCP JSON file (such as iTerm2, Xcode, Emacs, Cherry Studio, or Msty); use mcp_dock_lib_rs::integrations for their verified bridges."
+    "Never invent config file paths for tools without a standalone editable MCP JSON file (such as iTerm2, Xcode, Emacs, Cherry Studio, or Msty); use mcp_dock_lib_rs::ecosystem::integrations for their verified bridges."
   ]
 }

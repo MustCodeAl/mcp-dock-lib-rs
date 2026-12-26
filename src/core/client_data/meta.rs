@@ -1,6 +1,6 @@
 //! Static metadata table describing all 46 supported MCP clients.
 
-use crate::client_paths::{EnvDirKind, ProjectPathRule, UserPathRule};
+use super::paths::{EnvDirKind, ProjectPathRule, UserPathRule};
 
 #[derive(Clone, Copy)]
 pub(crate) enum MetaCategory {

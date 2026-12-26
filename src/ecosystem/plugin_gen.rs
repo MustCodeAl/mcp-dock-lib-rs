@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::assets::{CompanionAsset, CompanionKind};
-use crate::client::Client;
-use crate::error::InstallError;
-use crate::fsx::{self, DryRunMode};
-use crate::protocol::ServerTarget;
+use crate::core::client::Client;
+use crate::core::error::InstallError;
+use crate::core::protocol::ServerTarget;
+use crate::storage::atomic::{self as fsx, DryRunMode};
+
+use super::assets::{CompanionAsset, CompanionKind};
 
 /// Target AI plugin ecosystem for [`generate_plugin_bundle`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

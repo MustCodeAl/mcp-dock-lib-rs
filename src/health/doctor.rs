@@ -14,17 +14,20 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-pub use crate::doctor_audit::{AuditIssue, AuditIssueCode, AuditReport, IssueSeverity};
+pub use super::doctor_audit::{AuditIssue, AuditIssueCode, AuditReport, IssueSeverity};
 
-use crate::apply::{Job, Scope, Task, perform, registered};
-use crate::client::Client;
-use crate::doctor_audit::{
+use crate::core::apply::{Job, Scope, Task, perform, registered};
+use crate::core::client::{Client, Kind};
+use crate::core::entry::{Entry, Existing, LaunchSpec};
+use crate::core::env::{Env, homebrew_prefix};
+use crate::core::error::{InstallError, extract_line_col};
+use crate::core::report::{Problem, Status};
+
+use super::doctor_audit::{
     AuditContext, EntrySecurityFlags, audit_server_entry, finalize_audit_report,
     inspect_raw_config, record_cross_client_skew,
 };
-use crate::entry::{Entry, Existing, LaunchSpec};
-use crate::env::{Env, homebrew_prefix};
-use crate::report::{Problem, Status};
+use super::security::{inspect_npx_args, is_insecure_remote_url, is_shell_wrapper};
 
 /// Severity of one [`DoctorFinding`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -323,7 +326,7 @@ fn run_doctor(
         if existing.is_empty() {
             continue;
         }
-        if matches!(client.kind(), crate::client::Kind::ClaudeCli)
+        if matches!(client.kind(), Kind::ClaudeCli)
             && client
                 .program()
                 .is_some_and(|p| env.find_program(p).is_none())
@@ -512,13 +515,13 @@ fn audit_scope_file(
     if !check_config_path_health(client, scope, path, ctx, issues) {
         return Existing::new();
     }
-    inspect_raw_config(path, ctx, crate::security::is_insecure_remote_url, issues);
+    inspect_raw_config(path, ctx, is_insecure_remote_url, issues);
 
     let existing = match registered(env, client, scope) {
         Ok(map) => map,
         Err(err) => {
             let msg = err.to_string();
-            let loc = crate::error::extract_line_col(&msg);
+            let loc = extract_line_col(&msg);
             issues.push(
                 ctx.issue(
                     IssueSeverity::Critical,
@@ -532,7 +535,7 @@ fn audit_scope_file(
         }
     };
 
-    if matches!(client.kind(), crate::client::Kind::ClaudeCli)
+    if matches!(client.kind(), Kind::ClaudeCli)
         && !existing.is_empty()
         && client
             .program()
@@ -556,10 +559,9 @@ fn audit_scope_file(
                 .or_default()
                 .push((client.id(), cmd_and_args.clone()));
         }
-        let (npx_missing_yes, npx_unpinned) =
-            crate::security::inspect_npx_args(&spec.command, &spec.args);
+        let (npx_missing_yes, npx_unpinned) = inspect_npx_args(&spec.command, &spec.args);
         let security_flags = EntrySecurityFlags {
-            shell_wrapper: crate::security::is_shell_wrapper(&spec.command, &spec.args),
+            shell_wrapper: is_shell_wrapper(&spec.command, &spec.args),
             npx_missing_yes,
             npx_unpinned,
         };
@@ -569,13 +571,22 @@ fn audit_scope_file(
     existing
 }
 
+/// Runs [`audit_all_clients`] against every supported client on the current host.
+///
+/// # Errors
+/// Returns [`InstallError`] if the host environment cannot be inspected.
+pub fn audit_detected() -> Result<AuditReport, InstallError> {
+    let env = Env::detect()?;
+    Ok(audit_all_clients(&env, &Client::ALL))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::entry::LaunchSpec;
-    use crate::env::Os;
+    use crate::core::entry::LaunchSpec;
+    use crate::core::env::Os;
 
     #[test]
     fn doctor_detects_and_repairs_missing_binary_path() {

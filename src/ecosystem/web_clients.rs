@@ -7,9 +7,10 @@
 
 use serde::Serialize;
 
-use crate::auth::{AuthKind, generate_auth_setup};
-use crate::client::Client;
-use crate::protocol::ServerTarget;
+use crate::core::client::Client;
+use crate::core::protocol::ServerTarget;
+
+use super::auth::{AuthKind, generate_auth_setup};
 
 /// Whether a network MCP server runs locally (self-hosted) or on a remote host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

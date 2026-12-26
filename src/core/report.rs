@@ -1,6 +1,11 @@
 //! What an install or uninstall did for one client, and how it is printed.
 
 use std::io::{self, Write};
+use std::ops::Deref;
+
+use crate::storage::codec::{
+    StorageApplied, StorageEntryReport, StoragePreview, StorageProblem, StorageStatus,
+};
 
 use super::client::Client;
 pub use super::error::InstallError;
@@ -272,4 +277,146 @@ pub fn print_reports(
             tracing::warn!(%error, "failed to print install report");
         }
     }
+}
+
+/// Collection of [`ClientReport`] outcomes returned by fluent [`crate::dock::Dock`] operations,
+/// providing summary helpers (`is_ok`, `succeeded`, `failed`, `changed`, `format_human`, `exit_code`).
+#[derive(Clone, Debug, Default)]
+pub struct DockSummary {
+    /// Mode used when rendering human-readable status labels (`Applied` or `DryRun`).
+    pub mode: ReportMode,
+    /// Ordered per-client reports.
+    pub reports: Vec<ClientReport>,
+}
+
+impl DockSummary {
+    /// Wraps `reports` in a [`DockSummary`] with the given [`ReportMode`].
+    #[must_use]
+    pub const fn new(mode: ReportMode, reports: Vec<ClientReport>) -> Self {
+        Self { mode, reports }
+    }
+
+    /// Returns `true` when every client succeeded with zero failures, refusals, or conflicts.
+    #[must_use]
+    pub fn is_ok(&self) -> bool {
+        self.exit_code() == 0
+    }
+
+    /// Returns the combined process exit status across all client reports (`0`, `1`, or `2`).
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        exit_code(&self.reports)
+    }
+
+    /// Clients whose operation completed with exit code `0`.
+    pub fn succeeded(&self) -> impl Iterator<Item = &ClientReport> {
+        self.reports.iter().filter(|r| r.exit_code() == 0)
+    }
+
+    /// Clients whose operation failed, was refused, or hit an unresolved entry conflict.
+    pub fn failed(&self) -> impl Iterator<Item = &ClientReport> {
+        self.reports.iter().filter(|r| r.exit_code() != 0)
+    }
+
+    /// Clients where at least one entry was added, replaced, or removed (or would be in dry-run).
+    pub fn changed(&self) -> impl Iterator<Item = &ClientReport> {
+        self.reports.iter().filter(|r| {
+            r.entries
+                .iter()
+                .any(|e| matches!(e.status, Status::Added | Status::Replaced | Status::Removed))
+        })
+    }
+
+    /// Unwraps the inner `Vec<ClientReport>`.
+    #[must_use]
+    pub fn into_reports(self) -> Vec<ClientReport> {
+        self.reports
+    }
+
+    /// Renders a human-readable summary combining stdout and stderr sections.
+    #[must_use]
+    pub fn format_human(&self) -> String {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        print_reports(&self.reports, self.mode, &mut out, &mut err);
+        let mut text = String::from_utf8_lossy(&out).into_owned();
+        let err_text = String::from_utf8_lossy(&err);
+        if !err_text.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&err_text);
+        }
+        text
+    }
+}
+
+impl Deref for DockSummary {
+    type Target = [ClientReport];
+
+    fn deref(&self) -> &Self::Target {
+        &self.reports
+    }
+}
+
+impl IntoIterator for DockSummary {
+    type Item = ClientReport;
+    type IntoIter = std::vec::IntoIter<ClientReport>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.reports.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a DockSummary {
+    type Item = &'a ClientReport;
+    type IntoIter = std::slice::Iter<'a, ClientReport>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.reports.iter()
+    }
+}
+
+pub(crate) fn status_from_storage(status: StorageStatus) -> Status {
+    match status {
+        StorageStatus::Added => Status::Added,
+        StorageStatus::Replaced => Status::Replaced,
+        StorageStatus::Unchanged => Status::Unchanged,
+        StorageStatus::Conflict => Status::Conflict,
+        StorageStatus::Removed => Status::Removed,
+        StorageStatus::Absent => Status::Absent,
+    }
+}
+
+pub(crate) fn entry_report_from_storage(report: StorageEntryReport) -> EntryReport {
+    EntryReport {
+        name: report.name,
+        status: status_from_storage(report.status),
+    }
+}
+
+pub(crate) fn preview_from_storage(preview: StoragePreview) -> Preview {
+    match preview {
+        StoragePreview::Snippet { heading, text } => Preview::Snippet { heading, text },
+    }
+}
+
+pub(crate) fn problem_from_storage(problem: StorageProblem) -> Problem {
+    match problem {
+        StorageProblem::Refused { reason, by_hand } => Problem::Refused { reason, by_hand },
+        StorageProblem::Failed(msg) => Problem::Failed(msg),
+    }
+}
+
+pub(crate) fn apply_storage_result(report: &mut ClientReport, applied: StorageApplied) {
+    report.entries = applied
+        .reports
+        .into_iter()
+        .map(entry_report_from_storage)
+        .collect();
+    report.preview = applied
+        .preview
+        .into_iter()
+        .map(preview_from_storage)
+        .collect();
 }

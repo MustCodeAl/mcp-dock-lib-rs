@@ -1,8 +1,7 @@
 [package]
 name = "mcp-dock-lib-rs"
-version = "0.4.3"
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.100"
 license = "MIT"
 description = "Install, verify, sync, audit, and repair MCP server configs across 46 AI clients, Agent Skills, Docker, web platforms, and external bridges."
 readme = "README.md"
@@ -17,6 +16,7 @@ exclude = [
     "context7.json",
     "deny.toml",
     "llms.txt",
+    "mise.toml",
 ]
 
 [package.metadata.docs.rs]

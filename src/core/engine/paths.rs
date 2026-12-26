@@ -11,18 +11,22 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::apply::{Job, Scope};
-use crate::client::{Client, Kind};
-use crate::entry::Entry;
-use crate::env::Env;
-use crate::error::InstallError;
-use crate::fsx::{self, DryRunMode};
-use crate::protocol::{InstallMethod, InstallOptions, ServerTarget, install_target};
-use crate::report::{ClientReport, Problem};
-use crate::secrets::audit_env_secrets;
-use crate::security::{validate_endpoint_url, validate_header, validate_safe_name};
-use crate::status::{EntryState, inspect_client};
-use crate::{jsonfile, tomlfile, yamlfile};
+use crate::storage::atomic::{self, DryRunMode};
+use crate::storage::codec::{ConflictPolicy, StorageOp};
+use crate::storage::redact::{
+    audit_env_secret_messages, check_endpoint_url, check_header, check_safe_name,
+};
+use crate::storage::{jsonfile, tomlfile, yamlfile};
+
+use crate::core::client::{Client, Kind};
+use crate::core::env::{Env, Os};
+use crate::core::error::InstallError;
+use crate::core::report::{ClientReport, Problem, apply_storage_result, problem_from_storage};
+use crate::core::spec::entry::Entry;
+
+use super::apply::{Job, Scope};
+use super::protocol::{InstallMethod, InstallOptions, ServerTarget, install_target};
+use super::status::{EntryState, inspect_client};
 
 /// Complete path and filesystem metadata for one [`Client`] in one [`Scope`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -73,7 +77,7 @@ pub fn client_config_path(env: &Env, client: Client, scope: Scope) -> Option<Pat
 /// Returns the rolling backup path beside `client`'s config file in `scope`.
 #[must_use]
 pub fn client_backup_path(env: &Env, client: Client, scope: Scope) -> Option<PathBuf> {
-    client_config_path(env, client, scope).map(|p| fsx::backup_path(&p))
+    client_config_path(env, client, scope).map(|p| atomic::backup_path(&p))
 }
 
 /// Returns the first detected CLI binary path on `env.path` for `client`.
@@ -94,7 +98,7 @@ pub fn client_install_info(env: &Env, client: Client, scope: Scope) -> ClientPat
         Scope::User => user_path.clone(),
         Scope::Project => project_path.clone(),
     };
-    let backup_path = active_path.as_deref().map(fsx::backup_path);
+    let backup_path = active_path.as_deref().map(atomic::backup_path);
     let cli_path = client_cli_path(env, client);
     let exists = active_path.as_deref().is_some_and(Path::exists);
     let is_symlink = active_path
@@ -162,24 +166,21 @@ pub fn install_to_path(
     custom_path: &Path,
     options: InstallOptions,
 ) -> Result<ClientReport, InstallError> {
-    validate_safe_name(name)?;
+    check_safe_name(name)?;
     match target {
         ServerTarget::StreamableHttp { url, headers }
         | ServerTarget::Sse { url, headers }
         | ServerTarget::WebSocket { url, headers } => {
-            validate_endpoint_url(url)?;
+            check_endpoint_url(url)?;
             for (k, v) in headers {
-                validate_header(k, v)?;
+                check_header(k, v)?;
             }
         }
         ServerTarget::Stdio { .. } | ServerTarget::Docker { .. } => {}
     }
 
     if options.method == InstallMethod::Snippet {
-        let env = Env::rooted(
-            custom_path.parent().unwrap_or(custom_path),
-            crate::env::Os::current(),
-        );
+        let env = Env::rooted(custom_path.parent().unwrap_or(custom_path), Os::current());
         return install_target(&env, client, name, target, options);
     }
 
@@ -201,6 +202,16 @@ pub fn install_to_path(
         name: name.to_owned(),
         spec: spec.clone(),
     };
+    let storage_entry = entry.to_storage();
+    let policy = if options.force {
+        ConflictPolicy::Overwrite
+    } else {
+        ConflictPolicy::Preserve
+    };
+    let ops = [StorageOp::Upsert {
+        entry: &storage_entry,
+        policy,
+    }];
     let mode = if options.dry_run {
         DryRunMode::DryRun
     } else {
@@ -211,47 +222,18 @@ pub fn install_to_path(
             let layout = client.layout().ok_or_else(|| {
                 InstallError::ConfigRead(format!("{} has no JSON layout", client.title()))
             })?;
-            let ops = [jsonfile::Op::Upsert {
-                entry: &entry,
-                force: options.force,
-            }];
             jsonfile::apply(custom_path, &layout, &ops, mode)
         }
-        Kind::Codex | Kind::Toml => {
-            let ops = [tomlfile::Op::Upsert {
-                entry: &entry,
-                force: options.force,
-            }];
-            tomlfile::apply(custom_path, &ops, mode)
-        }
-        Kind::TomlArray => {
-            let ops = [tomlfile::Op::Upsert {
-                entry: &entry,
-                force: options.force,
-            }];
-            tomlfile::apply_array(custom_path, &ops, mode)
-        }
-        Kind::Yaml => {
-            let ops = [tomlfile::Op::Upsert {
-                entry: &entry,
-                force: options.force,
-            }];
-            yamlfile::apply_with(custom_path, &ops, mode, yamlfile::YamlSchema::Hermes)
-        }
+        Kind::Codex | Kind::Toml => tomlfile::apply(custom_path, &ops, mode),
+        Kind::TomlArray => tomlfile::apply_array(custom_path, &ops, mode),
+        Kind::Yaml => yamlfile::apply_with(custom_path, &ops, mode, yamlfile::YamlSchema::Hermes),
         Kind::GooseYaml => {
-            let ops = [tomlfile::Op::Upsert {
-                entry: &entry,
-                force: options.force,
-            }];
             yamlfile::apply_with(custom_path, &ops, mode, yamlfile::YamlSchema::Goose)
         }
     };
     match applied {
-        Ok(res) => {
-            report.entries = res.reports;
-            report.preview = res.preview;
-        }
-        Err(problem) => report.problem = Some(problem),
+        Ok(res) => apply_storage_result(&mut report, res),
+        Err(problem) => report.problem = Some(problem_from_storage(problem)),
     }
     Ok(report)
 }
@@ -385,7 +367,7 @@ pub fn verify_install(
             },
         });
 
-        let secret_hits = audit_env_secrets(&entry.spec.env);
+        let secret_hits = audit_env_secret_messages(&entry.spec.env);
         checks.push(VerificationCheck {
             check: "secret_hygiene",
             passed: secret_hits.is_empty(),
@@ -511,7 +493,7 @@ mod tests {
     #[test]
     fn queries_paths_and_installs_to_custom_file_path() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let env = Env::rooted(dir.path(), crate::env::Os::Mac);
+        let env = Env::rooted(dir.path(), Os::Mac);
         let info = client_install_info(&env, Client::Antigravity, Scope::User);
         assert_eq!(info.id, "antigravity");
         assert_eq!(
@@ -549,7 +531,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).expect("chmod");
         }
-        let env = Env::rooted(dir.path(), crate::env::Os::Mac);
+        let env = Env::rooted(dir.path(), Os::Mac);
         let d = crate::dock("demo", ["mcp"])
             .command(bin.display().to_string())
             .with_env(env.clone());
@@ -562,7 +544,7 @@ mod tests {
 
         let missing_entries = [Entry {
             name: "demo".to_owned(),
-            spec: crate::entry::LaunchSpec {
+            spec: crate::core::entry::LaunchSpec {
                 command: "/nonexistent/demo-mcp".to_owned(),
                 args: vec!["mcp".to_owned()],
                 env: Default::default(),

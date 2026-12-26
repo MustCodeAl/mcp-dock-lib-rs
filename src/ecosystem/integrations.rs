@@ -3,13 +3,13 @@
 //! Distinguishes tools that do NOT ship their own native `mcp.json` client config (such as iTerm2,
 //! Zellij, Tabby, Windows Terminal, tmux/termcp, Continue.dev YAML sequences, Xcode, Emacs, Cherry
 //! Studio, Msty, Ghidra, IDA Pro, Binary Ninja, Radare2, iaito, Rizin, Cutter, JADX, and Frida)
-//! from native MCP client targets in [`crate::client::Client`]. Zero paths are invented.
+//! from native MCP client targets in [`crate::core::client::Client`]. Zero paths are invented.
 
 use serde::Serialize;
 
-use crate::client::Client;
-use crate::env::Env;
-use crate::protocol::ServerTarget;
+use crate::core::client::Client;
+use crate::core::env::Env;
+use crate::core::protocol::ServerTarget;
 
 /// Broad category of an external MCP bridge or tool integration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

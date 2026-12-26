@@ -1,4 +1,4 @@
-//! Zero-config audit report types and pure inspection helpers for [`crate::doctor::audit_all_clients`].
+//! Zero-config audit report types and pure inspection helpers for [`super::doctor::audit_all_clients`].
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::client::Client;
-use crate::entry::LaunchSpec;
-use crate::env::homebrew_prefix;
-use crate::redact::{looks_like_secret_value, redact_secrets};
+use crate::core::client::Client;
+use crate::core::entry::LaunchSpec;
+use crate::core::env::homebrew_prefix;
+use crate::storage::redact::{looks_like_secret_value, redact_secrets};
 
-/// Severity level for zero-config automatic audit findings emitted by [`crate::doctor::audit_all_clients`].
+/// Severity level for zero-config automatic audit findings emitted by [`super::doctor::audit_all_clients`].
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IssueSeverity {
@@ -493,7 +493,7 @@ pub(crate) fn inspect_raw_config(
     if let Some(layout) = ctx.client.layout()
         && let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&raw)
     {
-        let expected_root = crate::client::key_segments(layout.key)[0];
+        let expected_root = crate::storage::jsonedit::key_segments(layout.key)[0];
         if expected_root != "mcpServers" && map.contains_key("mcpServers") {
             issues.push(ctx.issue(
                 IssueSeverity::High,
@@ -521,7 +521,7 @@ fn inspect_raw_json_urls(
         return;
     };
     let mut cur = root;
-    for seg in crate::client::key_segments(layout.key) {
+    for seg in crate::storage::jsonedit::key_segments(layout.key) {
         let Some(serde_json::Value::Object(obj)) = cur.get(seg) else {
             return;
         };

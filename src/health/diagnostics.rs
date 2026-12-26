@@ -5,12 +5,13 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::apply::Scope;
-use crate::backup::list_backups;
-use crate::client::Client;
-use crate::doctor::{DoctorReport, diagnose};
-use crate::entry::Entry;
-use crate::env::Env;
+use crate::core::apply::Scope;
+use crate::core::client::Client;
+use crate::core::entry::Entry;
+use crate::core::env::Env;
+
+use super::backup::list_backups;
+use super::doctor::{DoctorReport, DoctorSeverity, diagnose};
 
 /// Per-client diagnostic probe summarizing config existence, symlink target, readability,
 /// and presence of client CLI binaries.
@@ -104,9 +105,9 @@ impl DiagnosticsBundle {
                 out.push_str(&format!(
                     "- **{}** `{}`: {}\n",
                     match f.severity {
-                        crate::doctor::DoctorSeverity::Ok => "ok",
-                        crate::doctor::DoctorSeverity::Warning => "warn",
-                        crate::doctor::DoctorSeverity::Error => "error",
+                        DoctorSeverity::Ok => "ok",
+                        DoctorSeverity::Warning => "warn",
+                        DoctorSeverity::Error => "error",
                     },
                     f.client,
                     f.message
@@ -198,7 +199,7 @@ pub fn collect_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::Os;
+    use crate::core::env::Os;
 
     #[test]
     fn collects_diagnostics_and_renders_markdown() {
