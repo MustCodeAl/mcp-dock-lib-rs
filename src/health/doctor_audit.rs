@@ -153,7 +153,7 @@ impl AuditContext<'_> {
     }
 }
 
-/// Precomputed command security findings passed from [`crate::doctor`] to avoid module cycles.
+/// Precomputed command security findings passed from [`crate::health::doctor`] to avoid module cycles.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EntrySecurityFlags {
     pub(crate) shell_wrapper: bool,
@@ -161,7 +161,7 @@ pub(crate) struct EntrySecurityFlags {
     pub(crate) npx_unpinned: bool,
 }
 
-/// Aggregated result returned by [`crate::doctor::audit_all_clients`].
+/// Aggregated result returned by [`crate::health::doctor::audit_all_clients`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AuditReport {
     /// All detected issues sorted from most severe to least severe.

@@ -1,4 +1,4 @@
-//! Server entry specs, [`Dockable`] trait, [`ClientSet`] selector DSL, and Docker server specs.
+//! Server entry specs, [`dockable::Dockable`] trait, [`client_set::ClientSet`] selector DSL, and Docker server specs.
 
 pub mod client_set;
 pub mod dockable;
