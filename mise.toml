@@ -1,6 +1,6 @@
 [tools]
-"cargo-deny" = "0.20"
-"cargo-nextest" = "0.9"
+"cargo-deny" = "latest"
+"cargo-nextest" = "latest"
 "mr-boxington" = "latest"
 
 [tasks.fmt]
@@ -33,6 +33,42 @@ run = 'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features'
 [tasks.deny]
 description = "Check advisories, licenses, bans, and sources with cargo-deny"
 run = "cargo deny check"
+
+[tasks.unsloppy]
+description = "Run unsloppy static checks across the repository (non-compiling, fast)"
+run = "unsloppy check --verbose"
+
+[tasks.unsloppy-verbose]
+description = "Run unsloppy static checks with every finding expanded"
+run = "unsloppy check --verbose"
+
+[tasks.unsloppy-changed]
+description = "Run strict unsloppy static checks on uncommitted git changes"
+run = "unsloppy check --changed --strict --verbose"
+
+[tasks.unsloppy-gate]
+description = "Run full unsloppy gate verification and emit .unsloppy/receipt.json"
+run = "unsloppy gate --phase post-build --receipt .unsloppy/receipt.json"
+
+[tasks.unsloppy-inspect]
+description = "Inspect the latest .unsloppy/receipt.json gate receipt"
+run = "unsloppy inspect .unsloppy/receipt.json"
+
+[tasks.unsloppy-doctor]
+description = "Check installed toolchains and RUSTC_WRAPPER/cache conflicts"
+run = "unsloppy doctor"
+
+[tasks.unsloppy-deps]
+description = "Inspect Cargo.lock for duplicate crates, git sources, native TLS, and features"
+run = "unsloppy deps"
+
+[tasks.unsloppy-dsm]
+description = "Render workspace Dependency Structure Matrix (DSM) and check crate layering"
+run = "unsloppy dsm"
+
+[tasks.unsloppy-timings]
+description = "Analyze latest cargo build --timings HTML and rank slowest/duplicate crates"
+run = "unsloppy timings"
 
 [tasks.ci]
 description = "Run the full CI verification gate"
