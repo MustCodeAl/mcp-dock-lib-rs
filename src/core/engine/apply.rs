@@ -532,9 +532,14 @@ fn write_yaml(
     }
 }
 
-/// Codex: `codex mcp add` and `codex mcp remove` when the installed `codex` has them,
-/// otherwise the `[mcp_servers.NAME]` tables of `config.toml`.
+/// Codex: `codex mcp add` and `codex mcp remove` when the installed `codex` has them (for user
+/// scope), otherwise the `[mcp_servers.NAME]` tables of `config.toml` (including project-scoped
+/// `.codex/config.toml`).
 fn codex(job: &Job<'_>, path: &Path, task: &Task<'_>, report: &mut ClientReport) {
+    if job.scope == Scope::Project {
+        write_toml(job, path, task, report);
+        return;
+    }
     let found = job
         .env
         .find_program("codex")

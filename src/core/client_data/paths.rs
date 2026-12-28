@@ -113,7 +113,7 @@ fn resolve_os_specific_user_path(rule: UserPathRule, roots: &PathRoots<'_>) -> O
         }
         UserPathRule::Windsurf => Some(resolve_windsurf_path(roots)),
         UserPathRule::HomeJsonOrJsonc { dir_rel, stem } => {
-            Some(json_or_jsonc_file(&join_rel(roots.home, dir_rel), stem))
+            Some(resolve_home_json_or_jsonc(roots, dir_rel, stem))
         }
         UserPathRule::HomeWithLegacy {
             primary_rel,
@@ -199,8 +199,26 @@ fn resolve_vscode_ext_path(
 fn resolve_win_or_dot_config(roots: &PathRoots<'_>, win_rel: &str, unix_rel: &str) -> PathBuf {
     match roots.os {
         PathOs::Windows => join_rel(roots.config_dir, win_rel),
-        PathOs::Mac | PathOs::Linux => join_rel(&roots.home.join(".config"), unix_rel),
+        PathOs::Mac => join_rel(&roots.home.join(".config"), unix_rel),
+        PathOs::Linux => join_rel(&linux_config_base(roots), unix_rel),
     }
+}
+
+fn resolve_home_json_or_jsonc(roots: &PathRoots<'_>, dir_rel: &str, stem: &str) -> PathBuf {
+    let dir = if roots.os == PathOs::Linux
+        && let Some(stripped) = dir_rel.strip_prefix(".config/")
+    {
+        join_rel(&linux_config_base(roots), stripped)
+    } else {
+        join_rel(roots.home, dir_rel)
+    };
+    json_or_jsonc_file(&dir, stem)
+}
+
+fn linux_config_base(roots: &PathRoots<'_>) -> PathBuf {
+    roots
+        .xdg_config_home
+        .map_or_else(|| roots.home.join(".config"), Path::to_path_buf)
 }
 
 fn resolve_windsurf_path(roots: &PathRoots<'_>) -> PathBuf {
@@ -296,8 +314,28 @@ fn join_rel(base: &Path, rel: &str) -> PathBuf {
 fn app_support_base(roots: &PathRoots<'_>) -> PathBuf {
     match roots.os {
         PathOs::Mac => roots.home.join("Library").join("Application Support"),
-        PathOs::Windows => roots.config_dir.to_path_buf(),
-        PathOs::Linux => roots.home.join(".config"),
+        PathOs::Windows | PathOs::Linux => roots.config_dir.to_path_buf(),
+    }
+}
+
+fn compare_version_dir_names(lhs: &str, rhs: &str) -> std::cmp::Ordering {
+    let mut left_parts = lhs.split(['.', '-', '_']);
+    let mut right_parts = rhs.split(['.', '-', '_']);
+    loop {
+        match (left_parts.next(), right_parts.next()) {
+            (Some(a), Some(b)) => {
+                let ord = match (a.parse::<u64>(), b.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    _ => a.cmp(b),
+                };
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (None, None) => return lhs.cmp(rhs),
+        }
     }
 }
 
@@ -316,10 +354,14 @@ fn latest_android_studio_mcp_path(roots: &PathRoots<'_>) -> Option<PathBuf> {
     let mut best: Option<(String, PathBuf)> = None;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("AndroidStudio") && entry.path().is_dir() {
+        if let Some(version) = name.strip_prefix("AndroidStudio")
+            && entry.path().is_dir()
+        {
             let candidate = entry.path().join("mcp.json");
-            if best.as_ref().is_none_or(|(prev, _)| &name > prev) {
-                best = Some((name, candidate));
+            if best.as_ref().is_none_or(|(prev, _)| {
+                compare_version_dir_names(version, prev) == std::cmp::Ordering::Greater
+            }) {
+                best = Some((version.to_owned(), candidate));
             }
         }
     }
@@ -330,6 +372,7 @@ fn is_shared_root(roots: &PathRoots<'_>, path: &Path) -> bool {
     path == roots.home
         || path == roots.config_dir
         || path == roots.data_dir
+        || path == roots.local_data_dir
         || roots.xdg_config_home == Some(path)
         || path == roots.home.join(".config")
 }

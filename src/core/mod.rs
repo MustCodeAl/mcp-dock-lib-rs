@@ -11,7 +11,7 @@ pub mod report;
 pub mod runner;
 pub mod spec;
 
-pub use engine::{apply, paths, protocol, snippet, status};
+pub use engine::{apply, env_ops, paths, protocol, snippet, status};
 pub use spec::{client_set, dockable, entry};
 
 pub use apply::{
@@ -30,12 +30,13 @@ pub use entry::{
 pub use env::{
     Env, Os, absolute, homebrew_prefix, registration_binary, running_binary, stable_path,
 };
+pub use env_ops::{update_entry_env, update_entry_env_at_path};
 pub use error::{ErrorReport, InstallError, build_source_excerpt, extract_line_col};
 pub use external::{Cmd, quote};
 pub use paths::{
     ClientPaths, InstallVerification, VerificationCheck, all_client_paths, client_backup_path,
     client_cli_path, client_config_path, client_install_info, install_to_path, verify_install,
-    verify_install_all,
+    verify_install_all, verify_install_at_path,
 };
 pub use protocol::{
     DockerServerSpec, InstallMethod, InstallOptions, Protocol, ServerKind, ServerTarget,

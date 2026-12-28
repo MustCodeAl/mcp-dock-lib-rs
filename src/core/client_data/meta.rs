@@ -231,10 +231,10 @@ pub(crate) const CLIENTS: [ClientMeta; 46] = [
         kind: MetaKind::Codex,
         how: "codex mcp add / remove, else config.toml (table mcp_servers)",
         programs: &["codex"],
-        no_project_reason: "Codex registrations use in its user config only",
+        no_project_reason: DEFAULT_NO_PROJECT,
         layout: None,
         user_path: UserPathRule::EnvDir(EnvDirKind::Codex),
-        project_path: ProjectPathRule::None,
+        project_path: ProjectPathRule::Rel(".codex/config.toml"),
     },
     // 11: Copilot
     ClientMeta {
