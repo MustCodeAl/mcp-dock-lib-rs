@@ -68,12 +68,13 @@ pub use core::entry::{
 pub use core::env::{
     Env, Os, absolute, homebrew_prefix, registration_binary, running_binary, stable_path,
 };
+pub use core::env_ops::{update_entry_env, update_entry_env_at_path};
 pub use core::error::{ErrorReport, InstallError, build_source_excerpt, extract_line_col};
 pub use core::external::{Cmd, quote};
 pub use core::paths::{
     ClientPaths, InstallVerification, VerificationCheck, all_client_paths, client_backup_path,
     client_cli_path, client_config_path, client_install_info, install_to_path, verify_install,
-    verify_install_all,
+    verify_install_all, verify_install_at_path,
 };
 pub use core::protocol::{
     DockerServerSpec, InstallMethod, InstallOptions, Protocol, ServerKind, ServerTarget,

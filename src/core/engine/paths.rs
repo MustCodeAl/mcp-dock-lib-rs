@@ -14,18 +14,22 @@ use serde::Serialize;
 use crate::storage::atomic::{self, DryRunMode};
 use crate::storage::codec::{ConflictPolicy, StorageOp};
 use crate::storage::redact::{
-    audit_env_secret_messages, check_endpoint_url, check_header, check_safe_name,
+    audit_env_secret_messages, check_endpoint_url, check_env_var_name, check_header,
+    check_safe_name, is_insecure_remote_url,
 };
 use crate::storage::{jsonfile, tomlfile, yamlfile};
 
 use crate::core::client::{Client, Kind};
 use crate::core::env::{Env, Os};
 use crate::core::error::InstallError;
-use crate::core::report::{ClientReport, Problem, apply_storage_result, problem_from_storage};
-use crate::core::spec::entry::Entry;
+use crate::core::report::{
+    ClientReport, Preview, Problem, apply_storage_result, problem_from_storage,
+};
+use crate::core::spec::entry::{Entry, Existing, existing_from_storage};
 
 use super::apply::{Job, Scope};
 use super::protocol::{InstallMethod, InstallOptions, ServerTarget, install_target};
+use super::remote_json::{RemoteConflictPolicy, write_remote_json};
 use super::status::{EntryState, inspect_client};
 
 /// Complete path and filesystem metadata for one [`Client`] in one [`Scope`].
@@ -121,6 +125,12 @@ pub fn client_install_info(env: &Env, client: Client, scope: Scope) -> ClientPat
         Kind::GooseYaml => "goose-yaml",
     };
 
+    let root_key = match client.kind() {
+        Kind::Json | Kind::ClaudeCli => client.layout().map(|l| l.key),
+        Kind::Codex | Kind::Toml | Kind::TomlArray | Kind::Yaml => Some("mcp_servers"),
+        Kind::GooseYaml => Some("extensions"),
+    };
+
     ClientPaths {
         id: client.id(),
         title: client.title(),
@@ -135,7 +145,7 @@ pub fn client_install_info(env: &Env, client: Client, scope: Scope) -> ClientPat
         symlink_target,
         permissions_octal,
         format,
-        root_key: client.layout().map(|l| l.key),
+        root_key,
         detected: client.detected(env),
         docs_url: client.docs(),
     }
@@ -150,73 +160,43 @@ pub fn all_client_paths(env: &Env, scope: Scope) -> Vec<ClientPaths> {
         .collect()
 }
 
-/// Installs `target` under `name` using `client`'s schema into an explicit custom file path.
-///
-/// Useful for VS Code named profiles, portable configs, XDG overrides, or isolated CI fixtures.
-/// Preserves atomic replacement, `.bak-mcp-install` backups, JSONC refusal, TOML/YAML comments,
-/// security checks, and Unix `0o600` mode for newly created files.
-///
-/// # Errors
-/// Returns [`InstallError::ConfigRead`] if `name`, URL, or headers fail validation, or if the
-/// target cannot be written.
-pub fn install_to_path(
-    client: Client,
-    name: &str,
-    target: &ServerTarget,
-    custom_path: &Path,
-    options: InstallOptions,
-) -> Result<ClientReport, InstallError> {
-    check_safe_name(name)?;
-    match target {
-        ServerTarget::StreamableHttp { url, headers }
-        | ServerTarget::Sse { url, headers }
-        | ServerTarget::WebSocket { url, headers } => {
-            check_endpoint_url(url)?;
-            for (k, v) in headers {
-                check_header(k, v)?;
-            }
+pub(crate) fn read_existing_at_path(client: Client, path: &Path) -> Result<Existing, InstallError> {
+    if !path.exists() {
+        return Ok(Existing::new());
+    }
+    match client.kind() {
+        Kind::Json | Kind::ClaudeCli => {
+            let Some(layout) = client.layout() else {
+                return Ok(Existing::new());
+            };
+            Ok(existing_from_storage(jsonfile::read_existing(
+                path, &layout,
+            )?))
         }
-        ServerTarget::Stdio { .. } | ServerTarget::Docker { .. } => {}
+        Kind::Codex | Kind::Toml => Ok(existing_from_storage(tomlfile::read_existing(path)?)),
+        Kind::TomlArray => Ok(existing_from_storage(tomlfile::read_existing_array(path)?)),
+        Kind::Yaml => Ok(existing_from_storage(yamlfile::read_existing(path)?)),
+        Kind::GooseYaml => Ok(existing_from_storage(yamlfile::read_existing_with(
+            path,
+            yamlfile::YamlSchema::Goose,
+        )?)),
     }
+}
 
-    if options.method == InstallMethod::Snippet {
-        let env = Env::rooted(custom_path.parent().unwrap_or(custom_path), Os::current());
-        return install_target(&env, client, name, target, options);
-    }
-
+pub(crate) fn apply_stdio_at_path(
+    client: Client,
+    custom_path: &Path,
+    entry: &Entry,
+    policy: ConflictPolicy,
+    mode: DryRunMode,
+) -> Result<ClientReport, InstallError> {
     let mut report = ClientReport::new(client);
     report.location = custom_path.display().to_string();
-
-    let ServerTarget::Stdio { spec, .. } = target else {
-        report.problem = Some(Problem::Refused {
-            reason: format!(
-                "direct custom-path install currently supports stdio ServerTarget; use Snippet for {:?}",
-                target.protocol()
-            ),
-            by_hand: Some(target.render_snippet(client, name)),
-        });
-        return Ok(report);
-    };
-
-    let entry = Entry {
-        name: name.to_owned(),
-        spec: spec.clone(),
-    };
     let storage_entry = entry.to_storage();
-    let policy = if options.force {
-        ConflictPolicy::Overwrite
-    } else {
-        ConflictPolicy::Preserve
-    };
     let ops = [StorageOp::Upsert {
         entry: &storage_entry,
         policy,
     }];
-    let mode = if options.dry_run {
-        DryRunMode::DryRun
-    } else {
-        DryRunMode::Apply
-    };
     let applied = match client.kind() {
         Kind::Json | Kind::ClaudeCli => {
             let layout = client.layout().ok_or_else(|| {
@@ -236,6 +216,126 @@ pub fn install_to_path(
         Err(problem) => report.problem = Some(problem_from_storage(problem)),
     }
     Ok(report)
+}
+
+/// Installs `target` under `name` using `client`'s schema into an explicit custom file path.
+///
+/// Supports stdio targets for every client format and remote HTTP/SSE/WebSocket targets for
+/// JSON-backed clients. Useful for VS Code named profiles, Raycast Finder-located configs,
+/// portable configs, XDG overrides, or isolated CI fixtures. Preserves atomic replacement,
+/// `.bak-mcp-install` backups, JSONC refusal, TOML/YAML comments, security checks, and Unix
+/// `0o600` mode for newly created files.
+///
+/// # Errors
+/// Returns [`InstallError::ConfigRead`] if `name`, URL, or headers fail validation, or if the
+/// target cannot be written.
+pub fn install_to_path(
+    client: Client,
+    name: &str,
+    target: &ServerTarget,
+    custom_path: &Path,
+    options: InstallOptions,
+) -> Result<ClientReport, InstallError> {
+    check_safe_name(name)?;
+    let insecure_warning = match target {
+        ServerTarget::StreamableHttp { url, headers }
+        | ServerTarget::Sse { url, headers }
+        | ServerTarget::WebSocket { url, headers } => {
+            check_endpoint_url(url)?;
+            for (k, v) in headers {
+                check_header(k, v)?;
+            }
+            is_insecure_remote_url(url).then(|| {
+                format!(
+                    "security warning: `{url}` uses cleartext transport for a non-loopback host; prefer https:// or wss://"
+                )
+            })
+        }
+        ServerTarget::Stdio { .. } | ServerTarget::Docker { .. } => None,
+    };
+
+    if options.method == InstallMethod::Snippet {
+        let env = Env::rooted(custom_path.parent().unwrap_or(custom_path), Os::current());
+        return install_target(&env, client, name, target, options);
+    }
+
+    match target {
+        ServerTarget::Stdio { spec, .. } => {
+            for key in spec.env.keys() {
+                check_env_var_name(key)?;
+            }
+            let entry = Entry {
+                name: name.to_owned(),
+                spec: spec.clone(),
+            };
+            let policy = if options.force {
+                ConflictPolicy::Overwrite
+            } else {
+                ConflictPolicy::Preserve
+            };
+            let mode = if options.dry_run {
+                DryRunMode::DryRun
+            } else {
+                DryRunMode::Apply
+            };
+            apply_stdio_at_path(client, custom_path, &entry, policy, mode)
+        }
+        ServerTarget::StreamableHttp { .. }
+        | ServerTarget::Sse { .. }
+        | ServerTarget::WebSocket { .. } => {
+            let mut report = ClientReport::new(client);
+            report.location = custom_path.display().to_string();
+            if client.kind() == Kind::Json
+                && let Some(layout) = client.layout()
+                && let Some(remote_val) = target.to_remote_json_for(client)
+            {
+                if options.dry_run {
+                    report.preview.push(Preview::Snippet {
+                        heading: format!("would write remote entry to {}", custom_path.display()),
+                        text: target.render_snippet(client, name),
+                    });
+                    return Ok(report);
+                }
+                let policy = if options.force {
+                    RemoteConflictPolicy::Replace
+                } else {
+                    RemoteConflictPolicy::Preserve
+                };
+                write_remote_json(
+                    custom_path,
+                    layout.key,
+                    name,
+                    remote_val,
+                    policy,
+                    &mut report,
+                )?;
+                if let Some(warning) = insecure_warning {
+                    report.warnings.push(warning);
+                }
+                return Ok(report);
+            }
+            report.problem = Some(Problem::Refused {
+                reason: format!(
+                    "direct custom-path install for {:?} requires a JSON-backed client; use Snippet for {}",
+                    target.protocol(),
+                    client.title()
+                ),
+                by_hand: Some(target.render_snippet(client, name)),
+            });
+            Ok(report)
+        }
+        ServerTarget::Docker { .. } => {
+            let mut report = ClientReport::new(client);
+            report.location = custom_path.display().to_string();
+            report.problem = Some(Problem::Refused {
+                reason:
+                    "Docker targets are written to the Docker MCP catalog; use install_target or Snippet"
+                        .to_owned(),
+                by_hand: Some(target.render_snippet(client, name)),
+            });
+            Ok(report)
+        }
+    }
 }
 
 /// One verification check performed after installing into a client config.
@@ -367,6 +467,25 @@ pub fn verify_install(
             },
         });
 
+        let invalid_env_keys: Vec<String> = entry
+            .spec
+            .env
+            .keys()
+            .filter_map(|k| check_env_var_name(k).err().map(|e| e.to_string()))
+            .collect();
+        checks.push(VerificationCheck {
+            check: "env_var_names",
+            passed: invalid_env_keys.is_empty(),
+            detail: if invalid_env_keys.is_empty() {
+                format!(
+                    "entry `{}` has valid environment variable names",
+                    entry.name
+                )
+            } else {
+                invalid_env_keys.join("; ")
+            },
+        });
+
         let secret_hits = audit_env_secret_messages(&entry.spec.env);
         checks.push(VerificationCheck {
             check: "secret_hygiene",
@@ -421,12 +540,150 @@ pub fn verify_install_all(
         .collect()
 }
 
+/// Verifies an installation stored at an explicit custom file path `custom_path` using `client`'s
+/// schema (for VS Code named profiles, Raycast Finder-located configs, or portable configs).
+#[must_use]
+pub fn verify_install_at_path(
+    env: &Env,
+    client: Client,
+    custom_path: &Path,
+    entries: &[Entry],
+) -> InstallVerification {
+    let exists = custom_path.exists();
+    let mut checks = vec![VerificationCheck {
+        check: "config_exists",
+        passed: exists,
+        detail: if exists {
+            format!("config present at {}", custom_path.display())
+        } else {
+            format!("expected config missing at {}", custom_path.display())
+        },
+    }];
+
+    let existing = match read_existing_at_path(client, custom_path) {
+        Ok(map) => {
+            checks.push(VerificationCheck {
+                check: "config_readable",
+                passed: true,
+                detail: "config parsed cleanly".to_owned(),
+            });
+            Some(map)
+        }
+        Err(err) => {
+            checks.push(VerificationCheck {
+                check: "config_readable",
+                passed: false,
+                detail: format!("config failed to parse after install: {err}"),
+            });
+            None
+        }
+    };
+
+    for entry in entries {
+        let state = existing.as_ref().map(|map| match map.get(&entry.name) {
+            None => EntryState::NotRegistered,
+            Some(Some(spec)) if spec == &entry.spec => EntryState::Registered,
+            Some(_) => EntryState::Drifted,
+        });
+        let entry_ok = matches!(state, Some(EntryState::Registered));
+        checks.push(VerificationCheck {
+            check: "entry_registered",
+            passed: entry_ok,
+            detail: match state {
+                Some(EntryState::Registered) => format!("entry `{}` matches on disk", entry.name),
+                Some(EntryState::Drifted) => {
+                    format!("entry `{}` drifted from expected LaunchSpec", entry.name)
+                }
+                Some(EntryState::NotRegistered) | None => format!(
+                    "entry `{}` is missing from {}",
+                    entry.name,
+                    custom_path.display()
+                ),
+            },
+        });
+
+        let binary_ok = command_is_executable(env, &entry.spec.command);
+        checks.push(VerificationCheck {
+            check: "binary_executable",
+            passed: binary_ok,
+            detail: if binary_ok {
+                format!(
+                    "command `{}` resolves and is executable",
+                    entry.spec.command
+                )
+            } else {
+                format!(
+                    "command `{}` does not exist or is not executable on PATH",
+                    entry.spec.command
+                )
+            },
+        });
+
+        let invalid_env_keys: Vec<String> = entry
+            .spec
+            .env
+            .keys()
+            .filter_map(|k| check_env_var_name(k).err().map(|e| e.to_string()))
+            .collect();
+        checks.push(VerificationCheck {
+            check: "env_var_names",
+            passed: invalid_env_keys.is_empty(),
+            detail: if invalid_env_keys.is_empty() {
+                format!(
+                    "entry `{}` has valid environment variable names",
+                    entry.name
+                )
+            } else {
+                invalid_env_keys.join("; ")
+            },
+        });
+
+        let secret_hits = audit_env_secret_messages(&entry.spec.env);
+        checks.push(VerificationCheck {
+            check: "secret_hygiene",
+            passed: secret_hits.is_empty(),
+            detail: if secret_hits.is_empty() {
+                format!("entry `{}` contains no plaintext secrets", entry.name)
+            } else {
+                secret_hits.join("; ")
+            },
+        });
+    }
+
+    #[cfg(unix)]
+    if exists {
+        let perms_ok = file_mode_bits(custom_path).is_none_or(|mode| mode & 0o077 == 0);
+        checks.push(VerificationCheck {
+            check: "file_permissions",
+            passed: perms_ok,
+            detail: if perms_ok {
+                "config permissions are owner-only (0600)".to_owned()
+            } else {
+                format!(
+                    "config {} is group/world readable ({}); consider chmod 600",
+                    custom_path.display(),
+                    file_mode_octal(custom_path).unwrap_or_else(|| "unknown".to_owned())
+                )
+            },
+        });
+    }
+
+    let verified = checks.iter().all(|c| c.passed);
+    InstallVerification {
+        client_id: client.id(),
+        title: client.title(),
+        config_path: Some(custom_path.to_path_buf()),
+        verified,
+        checks,
+    }
+}
+
 fn command_is_executable(env: &Env, command: &str) -> bool {
     let candidate = Path::new(command);
     let resolved = if candidate.is_absolute() || command.contains('/') || command.contains('\\') {
-        candidate.exists().then(|| candidate.to_path_buf())
+        candidate.is_file().then(|| candidate.to_path_buf())
     } else {
-        env.find_program(command)
+        env.find_program(command).filter(|p| p.is_file())
     };
     let Some(path) = resolved else {
         return false;

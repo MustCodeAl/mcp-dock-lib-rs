@@ -78,7 +78,7 @@ Multi-platform base directories resolved via `mcp_dock_lib_rs::Env`:
 | `amazon-q` | Amazon Q Developer | JSON (`mcpServers`) | `~/.aws/amazonq/mcp.json` | `.amazonq/mcp.json` |
 | `amp` | Amp | JSON (literal `amp.mcpServers`) | `~/.config/amp/settings.json` | `.amp/settings.json` |
 | `claude` | Claude Code | `claude mcp` CLI | `~/.claude.json` | `.mcp.json` |
-| `codex` | OpenAI Codex CLI | `codex mcp` CLI or TOML (`mcp_servers`) | `$CODEX_HOME/config.toml` | None |
+| `codex` | OpenAI Codex CLI | `codex mcp` CLI or TOML (`mcp_servers`) | `$CODEX_HOME/config.toml` | `.codex/config.toml` |
 | `copilot` | GitHub Copilot CLI | JSON (`mcpServers`, `type: local`) | `$COPILOT_HOME/mcp-config.json` | `.mcp.json` |
 | `droid` | Factory Droid | JSON (`mcpServers`) | `~/.factory/mcp.json` | `.factory/mcp.json` |
 | `gemini` | Gemini CLI | JSON (`mcpServers`) | `~/.gemini/settings.json` | `.gemini/settings.json` |

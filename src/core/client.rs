@@ -529,6 +529,7 @@ mod tests {
                 "antigravity",
                 "auggie",
                 "claude",
+                "codex",
                 "copilot",
                 "crush",
                 "cursor",

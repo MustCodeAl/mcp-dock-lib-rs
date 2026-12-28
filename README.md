@@ -67,6 +67,16 @@ let entries = dock_servers![
     "my-tool" => ("/opt/bin/my-tool", ["mcp"]),
     "my-tool-dev" => ("/opt/bin/my-tool", ["mcp", "--dev"]),
 ];
+
+// Add, update, or remove env vars on already-installed configs without replacing command/args:
+let _merged = Dock::new("my-tool")
+    .env("EXTRA_FLAG", "1")
+    .env_ref("NEW_TOKEN")
+    .only([Client::Cursor, Client::Codex])
+    .add_env_to_installed()?;
+let _trimmed = Dock::new("my-tool")
+    .only([Client::Cursor])
+    .remove_env_from_installed(["EXTRA_FLAG"])?;
 ```
 
 ### Audit installed clients with zero setup
