@@ -1,8 +1,8 @@
 [package]
 name = "mcp-dock-lib-rs"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 description = "Install, verify, sync, audit, and repair MCP server configs across 46 AI clients, Agent Skills, Docker, web platforms, and external bridges."
 readme = "README.md"
 repository = "https://github.com/MustCodeAl/mcp-dock-lib-rs"
@@ -38,7 +38,7 @@ ratatui = { version = "0.30", optional = true }
 rmcp = { version = "3.17", default-features = false, features = ["server", "macros"], optional = true }
 rmcp-openapi = { version = "0.32", optional = true }
 rmcp-router = { version = "0.13", default-features = false, optional = true }
-rust-mcp-sdk = { version = "2", default-features = false, features = ["server"], optional = true }
+rust-mcp-sdk = { version = "2.4", default-features = false, features = ["server"], optional = true }
 schemars = { version = "1", optional = true }
 tokio = { version = "1", default-features = false, features = ["rt", "time", "process"], optional = true }
 url = { version = "2", optional = true }

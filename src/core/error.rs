@@ -232,139 +232,60 @@ impl InstallError {
     /// Converts this error into a rich, secret-redacted [`ErrorReport`].
     #[must_use]
     pub fn diagnostic(&self) -> ErrorReport {
+        let code = self.code();
         match self {
-            Self::MissingHomeDir => ErrorReport {
-                code: self.code(),
-                title: "cannot find the user home directory".to_owned(),
-                client: None,
-                server: None,
-                path: None,
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some(
-                    "HOME (macOS/Linux) or USERPROFILE (Windows) is missing or empty in the process environment."
-                        .to_owned(),
-                ),
-                fixes: vec![
+            Self::MissingHomeDir => base_report(
+                code,
+                "cannot find the user home directory".to_owned(),
+                "HOME (macOS/Linux) or USERPROFILE (Windows) is missing or empty in the process environment.",
+                vec![
                     "Set `HOME` (Unix) or `USERPROFILE` (Windows) before running the installer."
                         .to_owned(),
                     "Or pass an explicit `Env::rooted(...)` when calling `mcp-dock` programmatically."
                         .to_owned(),
                 ],
-                docs_url: None,
-            },
-            Self::CurrentDir(source) => ErrorReport {
-                code: self.code(),
-                title: format!("cannot read the current working directory: {source}"),
-                client: None,
-                server: None,
-                path: None,
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some("The directory may have been deleted, moved, or lack read permission.".to_owned()),
-                fixes: vec!["`cd` into an existing readable project directory and retry.".to_owned()],
-                docs_url: None,
-            },
-            Self::CurrentExe(source) => ErrorReport {
-                code: self.code(),
-                title: format!("cannot determine the path of this executable: {source}"),
-                client: None,
-                server: None,
-                path: None,
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some("The operating system did not expose the running binary path.".to_owned()),
-                fixes: vec!["Pass an explicit binary path via `ServerTarget::local_binary(...)`.".to_owned()],
-                docs_url: None,
-            },
+            ),
+            Self::CurrentDir(source) => base_report(
+                code,
+                format!("cannot read the current working directory: {source}"),
+                "The directory may have been deleted, moved, or lack read permission.",
+                vec!["`cd` into an existing readable project directory and retry.".to_owned()],
+            ),
+            Self::CurrentExe(source) => base_report(
+                code,
+                format!("cannot determine the path of this executable: {source}"),
+                "The operating system did not expose the running binary path.",
+                vec!["Pass an explicit binary path via `ServerTarget::local_binary(...)`.".to_owned()],
+            ),
             Self::CanonicalizeExe { path, source } => ErrorReport {
-                code: self.code(),
-                title: format!("cannot resolve executable path `{}`: {source}", path.display()),
-                client: None,
-                server: None,
                 path: Some(path.clone()),
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some("The binary or a parent symlink may be dangling or unreadable.".to_owned()),
-                fixes: vec![
-                    format!("Check the symlink target with `ls -la \"{}\"`.", path.display()),
-                    "Reinstall the server binary or run `mcp-dock` doctor repair.".to_owned(),
-                ],
-                docs_url: None,
+                ..base_report(
+                    code,
+                    format!("cannot resolve executable path `{}`: {source}", path.display()),
+                    "The binary or a parent symlink may be dangling or unreadable.",
+                    vec![
+                        format!("Check the symlink target with `ls -la \"{}\"`.", path.display()),
+                        "Reinstall the server binary or run `mcp-dock` doctor repair.".to_owned(),
+                    ],
+                )
             },
-            Self::ConfigRead(message) => {
-                let safe_msg = redact_secrets(message);
-                let loc = extract_line_col(&safe_msg);
-                let path = extract_path(&safe_msg);
-                let excerpt = match (&path, loc) {
-                    (Some(p), Some((l, c))) => build_source_excerpt(p, l, c),
-                    _ => None,
-                };
-                let mut fixes = Vec::new();
-                if safe_msg.contains("JSONC") || safe_msg.contains("comments") {
-                    fixes.push(
-                        "Use the printed snippet to add the entry manually without stripping comments."
-                            .to_owned(),
-                    );
-                } else if safe_msg.contains("not valid JSON") || safe_msg.contains("trailing comma")
-                {
-                    fixes.push(
-                        "Fix the JSON syntax error (common causes: trailing comma, missing quote, or unescaped backslash)."
-                            .to_owned(),
-                    );
-                } else if safe_msg.contains("not valid TOML") {
-                    fixes.push("Validate TOML syntax and ensure `[mcp_servers.<name>]` headers are unique.".to_owned());
-                } else if safe_msg.contains("YAML") || safe_msg.contains("tab indentation") {
-                    fixes.push("Replace tabs with 2-space indentation in `config.yaml` and verify mapping colons.".to_owned());
-                } else {
-                    fixes.push("Inspect the file permissions and content, or restore from `<file>.bak-mcp-install`.".to_owned());
-                }
-                fixes.push("Run automatic doctor audit to inspect all detected clients at once.".to_owned());
-                ErrorReport {
-                    code: self.code(),
-                    title: safe_msg,
-                    client: None,
-                    server: None,
-                    path,
-                    line: loc.map(|(l, _)| l),
-                    column: loc.map(|(_, c)| c),
-                    excerpt,
-                    why: Some(
-                        "mcp-dock refused to overwrite the file so existing user settings and comments cannot be lost."
-                            .to_owned(),
-                    ),
-                    fixes,
-                    docs_url: None,
-                }
-            }
+            Self::ConfigRead(message) => config_read_report(code, message),
             Self::CommandSpawn { command, source } => {
                 let safe_cmd = redact_secrets(command);
-                ErrorReport {
-                    code: self.code(),
-                    title: format!("cannot run `{safe_cmd}`: {source}"),
-                    client: None,
-                    server: None,
-                    path: None,
-                    line: None,
-                    column: None,
-                    excerpt: None,
-                    why: Some(
-                        if source.kind() == io::ErrorKind::NotFound {
-                            "The executable was not found on `PATH`.".to_owned()
-                        } else {
-                            "The operating system denied or failed to launch the child process.".to_owned()
-                        },
-                    ),
-                    fixes: vec![
+                let why = if source.kind() == io::ErrorKind::NotFound {
+                    "The executable was not found on `PATH`."
+                } else {
+                    "The operating system denied or failed to launch the child process."
+                };
+                base_report(
+                    code,
+                    format!("cannot run `{safe_cmd}`: {source}"),
+                    why,
+                    vec![
                         "Install the client CLI or verify it is executable and present on `PATH`.".to_owned(),
                         "Or use `InstallMethod::File` / `InstallMethod::Snippet` to bypass the CLI.".to_owned(),
                     ],
-                    docs_url: None,
-                }
+                )
             }
             Self::CommandFailed {
                 command,
@@ -373,76 +294,49 @@ impl InstallError {
             } => {
                 let safe_cmd = redact_secrets(command);
                 let safe_detail = redact_secrets(detail);
-                ErrorReport {
-                    code: self.code(),
-                    title: format!("`{safe_cmd}` exited with {status}: {safe_detail}"),
-                    client: None,
-                    server: None,
-                    path: None,
-                    line: None,
-                    column: None,
-                    excerpt: None,
-                    why: Some("The client CLI rejected the arguments or encountered an internal error.".to_owned()),
-                    fixes: vec![
+                base_report(
+                    code,
+                    format!("`{safe_cmd}` exited with {status}: {safe_detail}"),
+                    "The client CLI rejected the arguments or encountered an internal error.",
+                    vec![
                         format!("Re-run `{safe_cmd}` directly in a terminal to see the full output."),
                         "If the client CLI version is outdated, upgrade it or switch to `InstallMethod::Snippet`.".to_owned(),
                     ],
-                    docs_url: None,
-                }
+                )
             }
             Self::Io {
                 path,
                 context,
                 source,
-            } => ErrorReport {
-                code: self.code(),
-                title: match path {
+            } => {
+                let title = match path {
                     Some(p) => format!("{context} ({}): {source}", p.display()),
                     None => format!("{context}: {source}"),
-                },
-                client: None,
-                server: None,
-                path: path.clone(),
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some("The filesystem operation returned an OS error.".to_owned()),
-                fixes: vec![
-                    "Verify the parent directory exists and permissions allow access.".to_owned(),
-                ],
-                docs_url: None,
-            },
-            Self::EnvVar { name, source } => ErrorReport {
-                code: self.code(),
-                title: format!("environment variable `{name}` unavailable: {source}"),
-                client: None,
-                server: None,
-                path: None,
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some(
-                    "The referenced secret environment variable is not exported or not valid UTF-8."
-                        .to_owned(),
-                ),
-                fixes: vec![format!(
+                };
+                ErrorReport {
+                    path: path.clone(),
+                    ..base_report(
+                        code,
+                        title,
+                        "The filesystem operation returned an OS error.",
+                        vec!["Verify the parent directory exists and permissions allow access.".to_owned()],
+                    )
+                }
+            }
+            Self::EnvVar { name, source } => base_report(
+                code,
+                format!("environment variable `{name}` unavailable: {source}"),
+                "The referenced secret environment variable is not exported or not valid UTF-8.",
+                vec![format!(
                     "Export `{name}` in your shell or configure it in your OS keychain."
                 )],
-                docs_url: None,
-            },
-            Self::External { context, source } => ErrorReport {
-                code: self.code(),
-                title: redact_secrets(&format!("{context}: {source}")),
-                client: None,
-                server: None,
-                path: None,
-                line: None,
-                column: None,
-                excerpt: None,
-                why: Some("An underlying parser, serializer, or MCP transport returned an error.".to_owned()),
-                fixes: vec!["Inspect the underlying error cause and re-run with tracing enabled.".to_owned()],
-                docs_url: None,
-            },
+            ),
+            Self::External { context, source } => base_report(
+                code,
+                redact_secrets(&format!("{context}: {source}")),
+                "An underlying parser, serializer, or MCP transport returned an error.",
+                vec!["Inspect the underlying error cause and re-run with tracing enabled.".to_owned()],
+            ),
         }
     }
 
@@ -450,6 +344,59 @@ impl InstallError {
     #[must_use]
     pub fn render_pretty(&self) -> String {
         self.diagnostic().render_human()
+    }
+}
+
+fn base_report(code: &'static str, title: String, why: &str, fixes: Vec<String>) -> ErrorReport {
+    ErrorReport {
+        code,
+        title,
+        client: None,
+        server: None,
+        path: None,
+        line: None,
+        column: None,
+        excerpt: None,
+        why: Some(why.to_owned()),
+        fixes,
+        docs_url: None,
+    }
+}
+
+fn config_read_report(code: &'static str, message: &str) -> ErrorReport {
+    let safe_msg = redact_secrets(message);
+    let loc = extract_line_col(&safe_msg);
+    let path = extract_path(&safe_msg);
+    let excerpt = match (&path, loc) {
+        (Some(p), Some((l, c))) => build_source_excerpt(p, l, c),
+        _ => None,
+    };
+    let primary_fix = if safe_msg.contains("JSONC") || safe_msg.contains("comments") {
+        "Use the printed snippet to add the entry manually without stripping comments."
+    } else if safe_msg.contains("not valid JSON") || safe_msg.contains("trailing comma") {
+        "Fix the JSON syntax error (common causes: trailing comma, missing quote, or unescaped backslash)."
+    } else if safe_msg.contains("not valid TOML") {
+        "Validate TOML syntax and ensure `[mcp_servers.<name>]` headers are unique."
+    } else if safe_msg.contains("YAML") || safe_msg.contains("tab indentation") {
+        "Replace tabs with 2-space indentation in `config.yaml` and verify mapping colons."
+    } else {
+        "Inspect the file permissions and content, or restore from `<file>.bak-mcp-install`."
+    };
+    let fixes = vec![
+        primary_fix.to_owned(),
+        "Run automatic doctor audit to inspect all detected clients at once.".to_owned(),
+    ];
+    ErrorReport {
+        path,
+        line: loc.map(|(l, _)| l),
+        column: loc.map(|(_, c)| c),
+        excerpt,
+        ..base_report(
+            code,
+            safe_msg,
+            "mcp-dock refused to overwrite the file so existing user settings and comments cannot be lost.",
+            fixes,
+        )
     }
 }
 

@@ -2,7 +2,13 @@
 
 All notable changes to `mcp-dock-lib-rs` are documented in this file.
 
-## [0.5.0] - Unreleased
+## [0.5.1] - 2026-12-31
+
+### Fixed
+- Decomposed `DockError::diagnostic` into shared `ErrorReport` helpers (`base_report` and `config_read_report`) to keep error formatting concise and maintainable.
+- Updated `all_46_clients_have_unique_ids_valid_docs_and_non_empty_root_keys` in `tests/install_locations_matrix.rs` to return `TestResult` and propagate setup failures with `?`.
+
+## [0.5.0] - 2026-12-27
 
 ### Breaking changes
 - **Removed `usage-rmcp` adapter and `usage-lib` dependency**: `mcp-dock-lib-rs` focuses strictly on installing, verifying, auditing, repairing, and syncing MCP servers (`rmcp`, `rust-mcp-sdk`, or standalone binaries). Use the companion [`usage-mcp-bridge`](https://github.com/MustCodeAl/usage-mcp-bridge) crate to generate MCP servers from `usage-rs` CLI specs.
