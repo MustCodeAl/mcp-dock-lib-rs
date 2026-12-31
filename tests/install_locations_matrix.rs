@@ -37,40 +37,37 @@ fn assert_path_eq(actual: Option<PathBuf>, expected: Option<PathBuf>, context: &
 }
 
 #[test]
-fn all_46_clients_have_unique_ids_valid_docs_and_non_empty_root_keys() {
-    let dir = tempfile::tempdir();
-    assert!(dir.is_ok(), "tempdir creation should succeed");
-    let Ok(dir) = dir else {
-        return;
-    };
+fn all_46_clients_have_unique_ids_valid_docs_and_non_empty_root_keys() -> TestResult {
+    let dir = tempfile::tempdir()?;
     let env = Env::rooted(dir.path(), Os::Mac);
     let infos = all_client_paths(&env, Scope::User);
-    assert_eq!(infos.len(), 46);
-    assert_eq!(Client::ALL.len(), 46);
+    check_eq!(infos.len(), 46, "all_client_paths length");
+    check_eq!(Client::ALL.len(), 46, "Client::ALL length");
 
     let mut ids = BTreeSet::new();
     for info in &infos {
-        assert!(ids.insert(info.id), "duplicate client id: {}", info.id);
-        assert!(!info.title.is_empty(), "empty title for {}", info.id);
-        assert!(
+        check!(ids.insert(info.id), "duplicate client id: {}", info.id);
+        check!(!info.title.is_empty(), "empty title for {}", info.id);
+        check!(
             info.docs_url.starts_with("https://"),
             "docs URL for {} must use https: {}",
             info.id,
             info.docs_url
         );
-        assert!(
+        check!(
             info.root_key.is_some(),
             "root_key should be populated for {} (format={})",
             info.id,
             info.format
         );
-        assert_eq!(
-            info.active_path, info.user_path,
+        check_eq!(
+            info.active_path,
+            info.user_path,
             "active_path must match user_path for User scope on {}",
             info.id
         );
         if let Some(active) = &info.active_path {
-            assert_eq!(
+            check_eq!(
                 info.backup_path,
                 Some(mcp_dock_lib_rs::backup_path(active)),
                 "backup_path mismatch for {}",
@@ -78,6 +75,7 @@ fn all_46_clients_have_unique_ids_valid_docs_and_non_empty_root_keys() {
             );
         }
     }
+    Ok(())
 }
 
 #[test]
